@@ -150,3 +150,26 @@ test('forceHide (Claude Desktop is gone) hides at once, whatever the mode, unles
   assert.equal(N.autoHideDecision({ ...base, forceHide: false, visible: false }), 'show');
   assert.equal(N.autoHideDecision({ ...base, forceHide: false, visible: false, mode: 'peek', attention: 0 }), 'keep');
 });
+
+test('hideReason says why the pet is out of sight; Claude being gone comes first', () => {
+  assert.equal(N.hideReason({ mode: 'off', sessions: 0, attention: 0 }), '');
+  assert.equal(N.hideReason({ mode: 'empty', sessions: 0, attention: 0 }), 'empty');
+  assert.equal(N.hideReason({ mode: 'empty', sessions: 2, attention: 0 }), '');
+  assert.equal(N.hideReason({ mode: 'peek', sessions: 2, attention: 0 }), 'peek');
+  assert.equal(N.hideReason({ mode: 'peek', sessions: 2, attention: 1 }), '');
+  assert.equal(N.hideReason({ mode: 'empty', sessions: 0, attention: 0, forceHide: true }), 'claude');
+  for (const r of ['claude', 'empty', 'peek']) assert.ok(N.HIDE_REASONS[r], r);
+});
+
+test('a pet you asked for stays while the same reason would hide it, and goes once the reason changes', () => {
+  const base = { mode: 'empty', visible: true, sessions: 0, attention: 0, panelOpen: false, dragging: false, hovering: false, settingsOpen: false, manualShowUntil: 0, lastNeedAt: 0, forceHide: true, now: 100_000 };
+  assert.equal(N.autoHideDecision(base), 'hide');
+  assert.equal(N.autoHideDecision({ ...base, heldFor: 'claude' }), 'keep'); // Claude is still gone: no matter how long
+  assert.equal(N.autoHideDecision({ ...base, heldFor: 'claude', visible: false }), 'show');
+  assert.equal(N.autoHideDecision({ ...base, forceHide: false, heldFor: 'empty' }), 'keep'); // held while no chats are open
+  assert.equal(N.autoHideDecision({ ...base, heldFor: 'empty' }), 'hide'); // a different reason now: the hold does not cover it
+  assert.equal(N.nextHold('claude', 'claude'), 'claude');
+  assert.equal(N.nextHold('claude', ''), ''); // Claude came back: the hold is over, so a later quit hides the pet again
+  assert.equal(N.nextHold('claude', 'empty'), '');
+  assert.equal(N.nextHold('', 'claude'), '');
+});

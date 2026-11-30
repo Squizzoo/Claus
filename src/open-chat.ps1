@@ -23,10 +23,19 @@ $AE = [System.Windows.Automation.AutomationElement]
 $rootWebArea = New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, 'RootWebArea')
 $isClaude = @{} # pid -> bool, so the process path is looked up once per process
 
+# Claude Desktop, wherever it is installed (Microsoft Store or the classic installer): any claude.exe except the Claude Code engines,
+# which also run as claude.exe. Keep $EnginePaths the same as ENGINE_PATHS in claude-running.js (a test checks every helper).
+$EnginePaths = @('*\claude-code\*', '*\.local\bin\*', '*\.local\share\claude\*', '*\npm\*', '*\node_modules\*')
+function Test-ClaudeDesktop([string]$Path) {
+  if (-not $Path -or $Path -notlike '*\claude.exe') { return $false }
+  foreach ($e in $EnginePaths) { if ($Path -like $e) { return $false } }
+  return $true
+}
+
 function Test-ClaudeProcess([uint32]$id) {
   if ($isClaude.ContainsKey($id)) { return $isClaude[$id] }
   $p = Get-Process -Id $id -ErrorAction SilentlyContinue
-  $ok = [bool]$p -and ($(if ($ProcessId) { $p.Id -eq $ProcessId } else { $p.Path -like '*\WindowsApps\Claude_*\app\Claude.exe' }))
+  $ok = [bool]$p -and ($(if ($ProcessId) { $p.Id -eq $ProcessId } else { Test-ClaudeDesktop $p.Path }))
   $isClaude[$id] = $ok
   return $ok
 }

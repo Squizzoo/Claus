@@ -26,12 +26,11 @@ const SNOOZE = [
 
 // A chat that started other chats (a workflow) and one of those chats finishing: the parent usually answers with a short "done" line, so there are two alerts.
 const NESTED = [
-  { id: 'child', label: "The finished chat only (the parent's short reply is silent)" },
+  { id: 'child', label: 'The finished chat only (the parent stays quiet while it waits and when it passes the news on)' },
   { id: 'parent', label: 'The parent only (started chats finish silently)' },
   { id: 'both', label: 'Both' },
 ];
-const RELAY_WINDOW_MS = 60_000; // a parent that finishes this soon after one of its chats...
-const RELAY_TURN_MS = 45_000; // ...with a turn this short is only passing the news on
+const RELAY_WINDOW_MS = 60_000; // a parent whose turn begins this soon after one of its chats finished was woken by it: that turn only passes the news on
 
 const MAX_SNOOZE_MS = 24 * 3600_000;
 const HIDE_GRACE_MS = 4000; // a pet that no longer needs to be seen stays this long, so it does not flicker
@@ -101,17 +100,20 @@ function shouldToast({ mode, snoozed, petVisible, cursorOnPetDisplay, kinds, sta
 
 /**
  * Should this alert go out (sound, toast, peek)? Only "done" alerts of chats that are part of a parent and children are ever held back.
- * ctx comes from SessionStore.nestedContext(): { isChild, hasChildren, lastChildDoneAt, turnMs, doneAt }.
- *   child:  the parent's short turn right after one of its chats finished is silent (the finished chat already told you)
+ * ctx comes from SessionStore.nestedContext(): { isChild, hasChildren, childrenBusy, lastChildDoneAt, turnStartAt, ... }.
+ *   child:  a parent is silent when it ends a turn while its chats still run (it waits for them), and for the turn a finished chat
+ *           woke it for, however long that turn is (the finished chat already told you). A turn you start yourself still alerts.
  *   parent: a chat that was started by another chat finishes silently (the parent will report)
  * Questions and approvals are never held back: somebody has to answer them.
  */
 function nestedAlertDecision({ mode, state, ctx }) {
   if (state !== 'done' || !ctx || mode === 'both') return true;
   if (mode === 'parent') return !ctx.isChild;
-  const gap = ctx.doneAt - ctx.lastChildDoneAt;
-  const relay = ctx.hasChildren && ctx.lastChildDoneAt > 0 && gap >= 0 && gap <= RELAY_WINDOW_MS && ctx.turnMs <= RELAY_TURN_MS;
-  return !relay;
+  if (!ctx.hasChildren) return true;
+  if (ctx.childrenBusy) return false;
+  const gap = ctx.turnStartAt - ctx.lastChildDoneAt;
+  const wokenByChild = ctx.lastChildDoneAt > 0 && gap >= 0 && gap <= RELAY_WINDOW_MS;
+  return !wokenByChild;
 }
 
 /** Drops the alerts of the chat that is open in the foreground Claude window (the one you are looking at). */
@@ -125,12 +127,24 @@ function needsPet(mode, sessions, attention) {
   return mode === 'empty' ? sessions > 0 : mode === 'peek' ? attention > 0 : true;
 }
 
+/** Why the pet stays out of sight right now ('claude' | 'empty' | 'peek'), or '' when nothing hides it. Said in the tray tooltip. */
+function hideReason({ mode, sessions, attention, forceHide = false }) {
+  if (forceHide) return 'claude';
+  return needsPet(mode, sessions, attention) ? '' : mode;
+}
+const HIDE_REASONS = { claude: 'Claude Desktop is not running', empty: 'no chats are open', peek: 'no chat needs you' };
+
+/** A hold you asked for lasts while the pet would be hidden for that same reason; once the reason changes, it is over. */
+const nextHold = (held, reason) => (held && held === reason ? held : '');
+
 /**
  * Should the pet be on screen? `mode` is the auto-hide setting. Returns 'show', 'hide' or 'keep' (leave it as it is).
  * `needed` is true while the pet has a reason to be seen: any chat for `empty`, a chat that needs you for `peek`.
  * `lastNeedAt` is when that last was the case, so the pet only leaves after a short grace.
  */
-function autoHideDecision({ mode, visible, sessions, attention, panelOpen, dragging, hovering, settingsOpen, manualShowUntil = 0, lastNeedAt = 0, forceHide = false, now }) {
+function autoHideDecision({ mode, visible, sessions, attention, panelOpen, dragging, hovering, settingsOpen, manualShowUntil = 0, lastNeedAt = 0, forceHide = false, heldFor = '', now }) {
+  // `heldFor`: you asked for the pet (tray, starting Claus again) while it was hidden for this reason: it stays until the reason changes.
+  if (heldFor && heldFor === hideReason({ mode, sessions, attention, forceHide })) return visible ? 'keep' : 'show';
   // `forceHide`: Claude Desktop is not running (follow Claude): the pet leaves at once, whatever the mode, unless the user is busy with it or just asked for it.
   if (forceHide) return visible && !(panelOpen || dragging || settingsOpen || now < manualShowUntil) ? 'hide' : 'keep';
   if (mode !== 'empty' && mode !== 'peek') return visible ? 'keep' : 'show';
@@ -171,5 +185,5 @@ function clock(ms) {
 module.exports = {
   DEFAULTS, TOAST, KINDS, REMIND, AUTO_HIDE, SNOOZE, MAX_SNOOZE_MS, HIDE_GRACE_MS, SLIDE_MS,
   choices, sanitize, merge, sanitizeSnooze, isSnoozed, snoozeEnd,
-  NESTED, RELAY_WINDOW_MS, RELAY_TURN_MS, nestedAlertDecision, shouldToast, filterFocused, needsPet, autoHideDecision, edgeStart, slideAt, clock,
+  NESTED, RELAY_WINDOW_MS, nestedAlertDecision, shouldToast, filterFocused, needsPet, hideReason, HIDE_REASONS, nextHold, autoHideDecision, edgeStart, slideAt, clock,
 };

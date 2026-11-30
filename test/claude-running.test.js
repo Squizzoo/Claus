@@ -1,8 +1,38 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseState, parseForeground } = require('../src/claude-running');
+const fs = require('fs');
+const path = require('path');
+const { parseState, parseForeground, isDesktopPath, ENGINE_PATHS } = require('../src/claude-running');
 const { unpacked, helperScript } = require('../src/paths');
+
+test('isDesktopPath: Claude Desktop wherever it is installed, never a Claude Code engine', () => {
+  for (const p of [
+    'C:\\Program Files\\WindowsApps\\Claude_6.28899.6.0_x64__pzs8sxrjxfjjc\\app\\Claude.exe', // Microsoft Store
+    'C:\\Users\\me\\AppData\\Local\\AnthropicClaude\\app-0.14.10\\claude.exe', // the classic installer
+    'D:\\Apps\\Claude\\Claude.exe', // somewhere else
+  ]) assert.equal(isDesktopPath(p), true, p);
+  for (const p of [
+    'C:\\Users\\me\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\claude-code\\2.1.330\\9424831ad51c\\claude.exe', // engine bundled with Desktop
+    'C:\\Users\\me\\.local\\bin\\claude.exe', // native Claude Code install
+    'C:\\Users\\me\\.local\\share\\claude\\versions\\2.1.0\\claude.exe',
+    'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe',
+    'C:\\Users\\me\\AppData\\Roaming\\npm\\claude.exe',
+    'C:\\Program Files\\WindowsApps\\Claude_6\\app\\Claude-helper.exe', // not claude.exe at all
+    '', null, undefined,
+  ]) assert.equal(isDesktopPath(p), false, String(p));
+});
+
+test('every PowerShell helper that looks for Claude Desktop uses the same engine list', () => {
+  const root = path.join(__dirname, '..');
+  const want = `$EnginePaths = @(${ENGINE_PATHS.map((p) => `'${p}'`).join(', ')})`;
+  for (const f of ['src/claude-running.ps1', 'src/chat-watch.ps1', 'src/focus-claude.ps1', 'src/open-chat.ps1', 'scripts/watch-claude.ps1']) {
+    const text = fs.readFileSync(path.join(root, f), 'utf8');
+    assert.ok(text.includes(want), `${f} has the engine list`);
+    assert.ok(text.includes('function Test-ClaudeDesktop'), `${f} has Test-ClaudeDesktop`);
+    assert.ok(!text.includes('WindowsApps\\Claude_*'), `${f} no longer looks only for the Store install`);
+  }
+});
 
 test('parseState: running with a version, not running, or no answer', () => {
   assert.deepEqual(parseState('claude=C:\\Program Files\\WindowsApps\\Claude_6.28899.6.0_x64__abc\\app\\Claude.exe'), { running: true, version: '6.28899.6.0' });

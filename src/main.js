@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage, clipboard, dialog, net } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage, clipboard, dialog, net, powerMonitor } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -52,6 +52,22 @@ let panelWin = null; // the chat list: its own window next to the pet, shown and
 let settingsWin = null; // the settings window (a normal window, opened by double-clicking the pet or from the tray)
 let rebuildTray = () => {}; // set by buildTray; called when a setting changes elsewhere so the tray checkmarks stay right
 let tray = null;
+let trayWarning = ''; // the jump warning the tray shows under its name
+let trayHidden = ''; // why the pet is hidden (notify.js hideReason), '' while it is shown
+let trayTip = '';
+/** Claus, then snoozed or why the pet is hidden (so a pet that seems not to have started explains itself), then a jump warning. */
+function updateTrayTip() {
+  if (!tray) return;
+  const note = snoozed() ? `snoozed until ${notifyLib.clock(settings.notify.snoozeUntil)}` : trayHidden ? `hidden: ${notifyLib.HIDE_REASONS[trayHidden]}` : '';
+  const tip = `Claus${note ? ` (${note})` : ''}${trayWarning ? `\n${trayWarning}` : ''}`;
+  if (tip === trayTip) return;
+  trayTip = tip;
+  tray.setToolTip(tip);
+}
+function setTrayTip(hiddenReason) {
+  trayHidden = hiddenReason || '';
+  updateTrayTip();
+}
 let server = null;
 let settings = { x: null, y: null, muted: false, impatientMin: 2, prefs: prefsLib.DEFAULTS, look: lookLib.DEFAULTS, notify: notifyLib.DEFAULTS, place: placeLib.DEFAULTS, system: systemLib.DEFAULTS, jumpHealth: jumpHealthLib.EMPTY, streak: celebrateLib.EMPTY, daily: dailyLib.EMPTY }; // impatientMin 0 = never angry
 let petPos = { x: 0, y: 0 }; // top-left of the pet, the source of truth for position
@@ -164,9 +180,20 @@ function applyBounds() {
 /** The opacity of the pet window (the chosen look.opacity); the list window always stays fully opaque. */
 const petOpacity = () => settings.look.opacity / 100;
 /** Always on top. `screen-saver` is the level that also stays above fullscreen apps (not above exclusive-fullscreen games). */
+// Setting the same level again does nothing once Windows has pushed the window down (another app took the top), so moveTop() puts it back
+// on top of the topmost windows; it never activates the window or takes the keyboard focus.
 function raise(w) {
-  if (w && !w.isDestroyed()) w.setAlwaysOnTop(true, settings.place.fullscreen ? 'screen-saver' : 'floating');
+  if (!w || w.isDestroyed()) return;
+  w.setAlwaysOnTop(true, settings.place.fullscreen ? 'screen-saver' : 'floating');
+  if (w.isVisible()) w.moveTop();
   if (w === win) forgetClickThrough();
+}
+let petMenuOpen = false; // a native menu over the pet must not be covered by the pet coming back on top
+/** Every 2 s (and after sleep, unlock or a display change): the pet and an open list are put back on top, unless you are busy with them. */
+function keepOnTop() {
+  if (SHOT_RUN || !win || win.isDestroyed() || !petShown || !win.isVisible() || drag || petMenuOpen || rowMenuOpen || slideTimer) return;
+  raise(win);
+  if (panelH > 0 && panelWin && !panelWin.isDestroyed()) raise(panelWin);
 }
 function makeWindow(role, bounds, extra) {
   const w = new BrowserWindow({
@@ -290,19 +317,24 @@ function push(opts = {}) {
   win.webContents.send('state', { ...snap, expanded: false, paintId: opts.petPaintId });
   if (panelWin && !panelWin.isDestroyed()) panelWin.webContents.send('state', { ...snap, expanded: panelH > 0, paintId: opts.paintId });
   sendSettings();
-  dispatchAlerts(filterNestedAlerts(store.takeAlerts()), together, petShown && win.isVisible()); // before updateAutoHide below may show the pet
+  dispatchNew(store.takeAlerts(), together, petShown && win.isVisible()); // before updateAutoHide below may show the pet
   if (together && !SHOT_RUN) celebrate(together); // shot runs trigger it themselves, so it does not land in other pictures
   updateAutoHide(snap);
 }
 
 // ---------- token totals ----------
 // Reads only what was appended to each chat's transcript since the last time, and keeps the counters (never the text).
-let refreshingTokens = false;
-async function refreshTokens(only) {
-  if (refreshingTokens) return;
-  refreshingTokens = true;
-  try {
-    const ids = (only || [...store.ids()]).filter((id) => !id.startsWith('chat_')); // Chat tab rows have no transcript
+// Reads run one after the other (two reads of one transcript at once would count it twice); a full read that is already waiting is not queued again.
+let tokenQueue = Promise.resolve();
+let fullRefreshQueued = false;
+function refreshTokens(only) {
+  if (!only) {
+    if (fullRefreshQueued) return tokenQueue;
+    fullRefreshQueued = true;
+  }
+  tokenQueue = tokenQueue.then(async () => {
+    if (!only) fullRefreshQueued = false;
+    const ids = (only || [...store.ids()]).filter((id) => !id.startsWith('chat_') && store.sessions.has(id)); // Chat tab rows have no transcript
     if (!only) transcripts.keepOnly(store.ids());
     let changed = false;
     for (const id of ids) {
@@ -312,12 +344,29 @@ async function refreshTokens(only) {
       }
     }
     if (changed) push();
-  } finally {
-    refreshingTokens = false;
-  }
+  }).catch((err) => debugLog(`token refresh failed: ${err.message}`));
+  return tokenQueue;
 }
 
 // ---------- alerts: sound, toast, focus and snooze ----------
+const TRANSCRIPT_WAIT_MS = 1000; // how long a "done" alert waits for its chat's transcript to say which chats it started
+/**
+ * New alerts. A chat that just finished may have started other chats in this very turn, and only its transcript says so: its "done" alert
+ * waits (at most TRANSCRIPT_WAIT_MS) until that is read, so the nested filter decides with the chats it really started. The mood never waits.
+ */
+function dispatchNew(alerts, together, petWasVisible) {
+  if (!alerts.length) return;
+  const fresh = [...new Set(alerts.filter((a) => a.state === 'done' && !a.reminder && !a.id.startsWith('chat_')).map((a) => a.id))];
+  if (!fresh.length || SHOT_RUN) return dispatchAlerts(filterNestedAlerts(alerts), together, petWasVisible);
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(resolve, TRANSCRIPT_WAIT_MS); });
+  Promise.race([refreshTokens(fresh), timeout])
+    .then(() => {
+      clearTimeout(timer);
+      dispatchAlerts(filterNestedAlerts(alerts), together, petWasVisible);
+    })
+    .catch((err) => debugLog(`deliver failed: ${err.message}`));
+}
 /** A chat that started other chats and the chats it started both say "done": the setting decides which of the two alerts goes out. */
 function filterNestedAlerts(alerts) {
   return alerts.filter((a) => {
@@ -403,6 +452,7 @@ function dispatchAlerts(alerts, together, petWasVisible) {
 // The position it slides to is always petPos, and the temporary slide positions are never saved.
 let petShown = true; // false while auto-hidden
 let manualShowUntil = 0; // the tray or a toast showed the pet by hand: leave it up for a while
+let heldFor = ''; // you asked for the pet while it was hidden for this reason (notify.js hideReason): it stays until the reason changes
 let lastNeedAt = 0;
 let slideTimer = null;
 const stopSlide = () => {
@@ -430,7 +480,10 @@ function showPet(animate = false, holdMs = 0) {
   const now = Date.now();
   if (holdMs) manualShowUntil = now + holdMs;
   lastNeedAt = now;
-  if (petShown && win.isVisible()) return;
+  if (petShown && win.isVisible()) {
+    if (!slideTimer) raise(win); // already shown, but maybe behind other windows: bring it forward
+    return;
+  }
   petShown = true;
   stopSlide();
   if (!animate) {
@@ -543,6 +596,9 @@ function updateAutoHide(snap) {
   const now = Date.now();
   const sessions = snap.sessions.length;
   if (notifyLib.needsPet(mode, sessions, snap.attention)) lastNeedAt = now;
+  const forceHide = settings.system.followClaude && claudeIsGone;
+  const reason = notifyLib.hideReason({ mode, sessions, attention: snap.attention, forceHide });
+  heldFor = notifyLib.nextHold(heldFor, reason);
   const c = screen.getCursorScreenPoint();
   const b = petBounds();
   const decision = notifyLib.autoHideDecision({
@@ -556,16 +612,26 @@ function updateAutoHide(snap) {
     settingsOpen: Boolean(settingsWin && !settingsWin.isDestroyed()),
     manualShowUntil,
     lastNeedAt,
-    forceHide: settings.system.followClaude && claudeIsGone,
+    forceHide,
+    heldFor,
     now,
   });
   if (decision === 'show') {
     debugLog(`autohide show (${mode})`);
     showPet(true);
   } else if (decision === 'hide') {
-    debugLog(`autohide hide (${mode})`);
+    debugLog(`autohide hide (${mode}, ${reason || 'grace over'})`);
     hidePet();
   }
+  setTrayTip(petShown ? '' : reason);
+}
+
+/** You asked for the pet (tray, tray menu, starting Claus again): it comes forward, and stays while the reason it was hidden for lasts. */
+function askForPet() {
+  const snap = store.snapshot();
+  heldFor = notifyLib.hideReason({ mode: settings.notify.autoHide, sessions: snap.sessions.length, attention: snap.attention, forceHide: settings.system.followClaude && claudeIsGone });
+  if (heldFor) debugLog(`pet held (${heldFor})`);
+  showPet(false, 30_000);
 }
 
 // ---------- follow the active monitor ----------
@@ -1433,7 +1499,8 @@ ipcMain.on('snooze', (_e, minutes) => setSnooze(minutes));
 // right-click on the pet: the same minimal menu as the tray icon
 ipcMain.on('pet-menu', () => {
   if (!win || win.isDestroyed()) return;
-  buildTrayMenu().menu.popup({ window: win });
+  petMenuOpen = true;
+  buildTrayMenu().menu.popup({ window: win, callback: () => { petMenuOpen = false; } });
 });
 ipcMain.on('preview-sound', (_e, req) => previewSound(req));
 
@@ -1452,12 +1519,12 @@ function buildTrayMenu() {
   const actions = {
     warning: () => openSettings(),
     settings: () => openSettings(),
-    'show-pet': () => showPet(false, 30_000),
+    'show-pet': () => askForPet(),
     'update-download': () => updater.download(),
     'update-install': () => updater.install(),
     'snooze-resume': () => setSnooze(0),
     'clear-finished': () => { store.dismissAllDone(); push(); },
-    'reset-position': () => { petPos = defaultPos(); settings.x = petPos.x; settings.y = petPos.y; saveSettings(); applyBounds(); push(); },
+    'reset-position': () => { petPos = defaultPos(); settings.x = petPos.x; settings.y = petPos.y; saveSettings(); applyBounds(); askForPet(); push(); },
     quit: () => app.quit(),
   };
   const attach = (item) => {
@@ -1486,12 +1553,12 @@ function buildTray() {
   rebuildTray = () => {
     // only a route that seems to be broken is worth a tray warning; "Claude was updated, not checked yet" is a note in the System tab
     const { menu, warning } = buildTrayMenu();
-    tray.setToolTip(`${snoozed() ? `Claus (snoozed until ${notifyLib.clock(settings.notify.snoozeUntil)})` : 'Claus'}${warning ? `
-${warning}` : ''}`);
+    trayWarning = warning;
+    updateTrayTip();
     tray.setContextMenu(menu);
   };
   rebuildTray();
-  tray.on('click', () => showPet(false, 30_000));
+  tray.on('click', () => askForPet());
 }
 
 // ---------- boot ----------
@@ -1538,6 +1605,8 @@ app.whenReady().then(async () => {
     setInterval(pollClaude, 3000);
     setInterval(pollClickThrough, 150);
     setInterval(tickClickThrough, 1000);
+    setInterval(keepOnTop, 2000); // Windows can push a topmost window down (another app taking the top): put it back
+    for (const ev of ['resume', 'unlock-screen']) powerMonitor.on(ev, () => setTimeout(keepOnTop, 500));
     setInterval(pollHover, 200);
     setInterval(pollWsl, 5000);
     pollWsl();
@@ -1606,13 +1675,13 @@ app.whenReady().then(async () => {
   }
 
   screen.on('display-removed', () => { petPos = clampToDisplays(petPos.x, petPos.y); applyBounds(); push(); });
-  screen.on('display-metrics-changed', () => { petPos = clampToDisplays(petPos.x, petPos.y); applyBounds(); push(); });
+  screen.on('display-metrics-changed', () => { petPos = clampToDisplays(petPos.x, petPos.y); applyBounds(); push(); keepOnTop(); });
   // Dev aid: `electron . --shot=out.png` renders the current state to a PNG, then quits.
   const shot = process.argv.find((a) => a.startsWith('--shot='));
   if (shot) require('./shot').run(win, shot.slice(7), { store, setPanel, push, setPrefs: updatePrefs, setLook: updateLook, celebrate, openSettings, panelWin: () => panelWin });
 });
 
-app.on('second-instance', () => showPet(false, 30_000));
+app.on('second-instance', () => askForPet()); // starting Claus again while it runs: show the pet, even one that Follow Claude or auto-hide keeps away
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => {
   openChat.stop();

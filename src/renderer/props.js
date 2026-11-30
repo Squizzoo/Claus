@@ -59,12 +59,21 @@
     const [mx, my] = anchors.mouth;
     const h = Math.max(18, Math.min(30, 148 - ly)); // the laptop never leaves the art
 
+    // an open laptop seen from the side: the base lies across the lap, the lid stands open (a little past upright) at the far end with its
+    // lit screen facing the pet, and the paws type on the keys
+    const baseTop = ly + h - 9;
+    const hx = lx + 27; // the hinge
+    const lidLen = Math.min(42, baseTop - 64);
+    const top = baseTop + 1 - lidLen;
     const laptop = `<g class="prop prop-laptop">`
-      + `<rect class="lid" x="${f(lx - 33)}" y="${f(ly)}" width="66" height="${f(h)}" rx="5"/>`
-      + `<rect class="lid-edge" x="${f(lx - 33)}" y="${f(ly)}" width="66" height="3" rx="1.5"/>`
-      + `<circle class="logo" cx="${f(lx)}" cy="${f(ly + h / 2 + 1)}" r="4"/>`
-      + `<ellipse class="paw paw-l" cx="${f(lx - 17)}" cy="${f(ly + 1)}" rx="8" ry="5.5"/>`
-      + `<ellipse class="paw paw-r" cx="${f(lx + 17)}" cy="${f(ly + 1)}" rx="8" ry="5.5"/>`
+      + `<g transform="rotate(14 ${f(hx)} ${f(baseTop + 1)})">`
+      + `<rect class="lid" x="${f(hx - 6.5)}" y="${f(top)}" width="6.5" height="${f(lidLen)}" rx="2.5"/>`
+      + `<rect class="screen" x="${f(hx - 6.5)}" y="${f(top + 3)}" width="2.4" height="${f(lidLen - 6)}" rx="1.2"/>`
+      + `</g>`
+      + `<rect class="base" x="${f(lx - 32)}" y="${f(baseTop)}" width="${f(hx - lx + 35)}" height="7" rx="3"/>`
+      + `<path class="keys" d="M${f(lx - 27)} ${f(baseTop + 0.4)} H${f(hx - 9)}"/>`
+      + `<ellipse class="paw paw-l" cx="${f(lx - 17)}" cy="${f(baseTop - 2.5)}" rx="8" ry="5.5"/>`
+      + `<ellipse class="paw paw-r" cx="${f(lx + 3)}" cy="${f(baseTop - 2.5)}" rx="8" ry="5.5"/>`
       + `</g>`;
 
     const book = `<g class="prop prop-book">`

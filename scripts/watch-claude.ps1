@@ -7,10 +7,9 @@
 # until the next time Claude opens.
 #
 # Only the desktop app counts. The Claude Code engines that also run as claude.exe
-# live in a different folder and are ignored by the path filter.
+# are left out by their path (Test-ClaudeDesktop).
 param(
   [string]$ProcessName = 'claude',
-  [string]$PathLike = '*\WindowsApps\Claude_*\app\Claude.exe',
   [int]$IntervalSec = 3,
   [int]$GoneAfterPolls = 2,   # polls in a row without Claude before the pet is stopped (rides out app restarts)
   [string]$PetDir = (Split-Path -Parent $PSScriptRoot),
@@ -24,9 +23,18 @@ if (-not $created) { exit 0 }   # one watcher is enough
 $electron = Join-Path $PetDir 'node_modules\electron\dist\electron.exe'
 if (-not (Test-Path $electron)) { exit 1 }
 
+# Claude Desktop, wherever it is installed (Microsoft Store or the classic installer): any claude.exe except the Claude Code engines,
+# which also run as claude.exe. Keep $EnginePaths the same as ENGINE_PATHS in claude-running.js (a test checks every helper).
+$EnginePaths = @('*\claude-code\*', '*\.local\bin\*', '*\.local\share\claude\*', '*\npm\*', '*\node_modules\*')
+function Test-ClaudeDesktop([string]$Path) {
+  if (-not $Path -or $Path -notlike '*\claude.exe') { return $false }
+  foreach ($e in $EnginePaths) { if ($Path -like $e) { return $false } }
+  return $true
+}
+
 function Test-Target {
   [bool](Get-Process -Name $ProcessName -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -like $PathLike } | Select-Object -First 1)
+    Where-Object { Test-ClaudeDesktop $_.Path } | Select-Object -First 1)
 }
 function Get-Pet {
   Get-Process -Name electron -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $electron }

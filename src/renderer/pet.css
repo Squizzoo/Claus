@@ -161,10 +161,10 @@
 .doing-type .paw-l, .doing-run .paw-l { animation: tap 0.28s ease-in-out infinite; }
 .doing-type .paw-r, .doing-run .paw-r { animation: tap 0.28s ease-in-out -0.14s infinite; }
 @keyframes tap { 50% { transform: translateY(2.5px); } }
-.lid { fill: #c6ccd6; stroke: #8f97a6; stroke-width: 1.5; }
-.lid-edge { fill: #aab2bf; }
-.logo { fill: #fff; opacity: 0.9; animation: logo 1.6s ease-in-out infinite; }
-@keyframes logo { 50% { opacity: 0.35; } }
+.lid, .base { fill: #c6ccd6; stroke: #7d8595; stroke-width: 1.4; }
+.keys { fill: none; stroke: #5f6878; stroke-width: 1.8; stroke-dasharray: 3.2 1.6; }
+.screen { fill: #8fd3ff; animation: screen 1.6s ease-in-out infinite; }
+@keyframes screen { 50% { fill: #cdeeff; } }
 .page { fill: #fbf6e8; stroke: #c9bfa4; stroke-width: 1.2; }
 .page-line { fill: none; stroke: #b9ae92; stroke-width: 1.4; stroke-linecap: round; }
 .term { fill: #1d2430; stroke: #4a5568; stroke-width: 1.2; }
