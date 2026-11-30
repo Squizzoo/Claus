@@ -157,6 +157,8 @@ async function settingsShots(prefix, { openSettings, setLook, store, push }) {
   await snap('3-robot-angry');
   await click('#tab-btn-sound');
   await snap('4-sound');
+  await click('#tab-btn-notify');
+  await snap('4b-notify');
   await click('#tab-btn-behaviour');
   await snap('5-behaviour');
   await click('#tab-btn-window');

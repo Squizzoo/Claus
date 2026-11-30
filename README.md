@@ -141,12 +141,13 @@ The right-click menu (on the tray icon or on the pet) is deliberately short, see
   antenna, flipper, rays), hops, chases its tail, dances, sneezes, waves or takes a nap. A pet without a tail never wags or spins.
 - **Temperament** (Settings > Behaviour): *Sleepy*, *Calm* (the default), *Playful* or *Hyper*. It sets how often those idle actions
   happen (every 8 to 20 seconds when calm, every 2 to 4 when hyper), which ones the pet prefers, and how fast it moves while a chat works.
-- **What the chats are doing:** while a chat works the pet acts it out with a small prop: typing behind a laptop (editing files),
+- **What the chats are doing:** while a chat works the pet acts it out with a small prop: typing on an open laptop (editing files),
   reading a book (Read, Grep, Glob), a globe (web search and fetch), or a terminal (commands); while it thinks it tilts its head.
   Now and then it also looks around, stretches, yawns or wags, picked to suit what it is doing.
   With three or more chats working at once it sweats and goes faster, and after a turn of 15 minutes or more it needs a coffee.
   Only a coarse category of the tool is used, never its name or content.
-- **Mouse:** the eyes follow the cursor, a pet that you hover over for a moment purrs and sends a heart, and a click gives it a poke.
+- **Mouse:** the eyes follow the cursor, a pet that you stroke (a few quick sweeps left and right over its body, not just resting the
+  cursor on it) purrs and sends a heart, and a click gives it a poke.
 - **Celebration:** when three chats finish within a minute, confetti and sparkles burst over the pet and
   it hops, with a short fanfare (at most once a minute). Muted chats do not count towards it.
 - **Finished today:** the list header shows `✓ n today`, the number of chats that finished today
@@ -185,7 +186,11 @@ screen, so a reply is lost when you open another tab in Claude. Clicking such a 
 
 **Hide while Claude Desktop is not running** (*System* tab) replaces the old watcher for the installed
 app: the pet hides when Claude Desktop is not running (two checks in a row, 3 seconds apart) and slides back when it opens. Claus itself
-keeps running with its tray icon; use *Start with Windows* to have it there from the start. The watcher scripts below stay for a source checkout.
+keeps running with its tray icon; use *Start with Windows* to have it there from the start. While the pet is hidden, the tray tooltip says why
+(Claude Desktop is not running, or auto-hide). *Show pet* in the tray, or starting Claus again, brings it back and keeps it up until that reason
+changes. Claude Desktop counts wherever it is installed (Microsoft Store or the classic installer); the Claude Code engines that also run as
+`claude.exe` do not. The pet is also put back on top every few seconds, so another app cannot keep it buried.
+The watcher scripts below stay for a source checkout.
 
 ## Run it from source
 
@@ -253,7 +258,8 @@ All of this is in the settings window (*Appearance* and *Window* tabs); *Reset p
 - **Nested chats:** a chat that started other chats (a workflow, for example) lists them right under itself, indented, with a count.
   Claude Code keeps no parent id, so Claus reads the answers of the parent's `start_session` calls in its own transcript and keeps only
   the child ids. Settings > Notifications decides what happens when such a chat finishes: only the finished chat alerts (default;
-  the parent's short "done" reply right after is silent), only the parent, or both. Questions and approvals always alert.
+  the parent is silent when it ends a turn while its chats still run, and for the turn a finished chat wakes it for, however long),
+  only the parent, or both. Questions and approvals always alert.
 - **Claude Code in WSL** (Settings > System, off by default): the hooks inside WSL run the Windows `curl.exe` through WSL interop, so
   they reach Claus on 127.0.0.1 in NAT and mirrored mode alike and Claus never listens on another address. *Install WSL hooks* adds them
   to the settings file of every distro (after showing you the files; a backup is saved). Only distros that are running are read.

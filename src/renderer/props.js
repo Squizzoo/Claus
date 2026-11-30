@@ -59,12 +59,21 @@
     const [mx, my] = anchors.mouth;
     const h = Math.max(18, Math.min(30, 148 - ly)); // the laptop never leaves the art
 
+    // an open laptop on the lap, its screen facing the pet: we see the back of the lid, the screen's light over its top edge and on the pet,
+    // and the keyboard deck sticking out at both sides, where the paws type
+    // an open laptop on the lap, its screen facing the pet: we see the back of the lid, the screen's light over its top edge and on the pet,
+    // and the keyboard deck sticking out at both sides, where the paws type
+    const deckY = ly + h - 6;
+    const lidTop = ly + 5;
     const laptop = `<g class="prop prop-laptop">`
-      + `<rect class="lid" x="${f(lx - 33)}" y="${f(ly)}" width="66" height="${f(h)}" rx="5"/>`
-      + `<rect class="lid-edge" x="${f(lx - 33)}" y="${f(ly)}" width="66" height="3" rx="1.5"/>`
-      + `<circle class="logo" cx="${f(lx)}" cy="${f(ly + h / 2 + 1)}" r="4"/>`
-      + `<ellipse class="paw paw-l" cx="${f(lx - 17)}" cy="${f(ly + 1)}" rx="8" ry="5.5"/>`
-      + `<ellipse class="paw paw-r" cx="${f(lx + 17)}" cy="${f(ly + 1)}" rx="8" ry="5.5"/>`
+      + `<ellipse class="glow" cx="${f(lx)}" cy="${f(lidTop - 3)}" rx="22" ry="7"/>`
+      + `<rect class="deck" x="${f(lx - 36)}" y="${f(deckY)}" width="72" height="6" rx="2.5"/>`
+      + `<path class="keys" d="M${f(lx - 33)} ${f(deckY + 2)} H${f(lx - 27)} M${f(lx + 27)} ${f(deckY + 2)} H${f(lx + 33)}"/>`
+      + `<rect class="screen" x="${f(lx - 25)}" y="${f(lidTop - 2.5)}" width="50" height="4" rx="2"/>`
+      + `<rect class="lid" x="${f(lx - 27)}" y="${f(lidTop)}" width="54" height="${f(deckY - lidTop + 1)}" rx="4"/>`
+      + `<circle class="logo" cx="${f(lx)}" cy="${f((lidTop + deckY) / 2)}" r="3.5"/>`
+      + `<ellipse class="paw paw-l" cx="${f(lx - 31)}" cy="${f(deckY - 2)}" rx="6.5" ry="5"/>`
+      + `<ellipse class="paw paw-r" cx="${f(lx + 31)}" cy="${f(deckY - 2)}" rx="6.5" ry="5"/>`
       + `</g>`;
 
     const book = `<g class="prop prop-book">`

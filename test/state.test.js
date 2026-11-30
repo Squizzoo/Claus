@@ -703,3 +703,25 @@ test('an approval that already ran never brings its activity back after a later 
   st.applyHook(hook('PostToolUse', { tool_name: 'AskUserQuestion' }));
   assert.deepEqual([st.snapshot().mood, st.snapshot().doing], ['working', '']);
 });
+
+test('nestedContext: a parent knows whether its started chats still run and when its own last turn began', () => {
+  const c = clock();
+  const s = new SessionStore({ now: c.now });
+  const P = 'bbbbbbbb-1111-2222-3333-444444444444';
+  const C = 'cccccccc-1111-2222-3333-444444444444';
+  const HC = 'local_cccccccc-1111-2222-3333-444444444444';
+  s.syncRegistry([{ sessionId: P, hostSessionId: 'local_bbbbbbbb-1111-2222-3333-444444444444', cwd: 'C:/x', name: 'p' }, { sessionId: C, hostSessionId: HC, cwd: 'C:/x', name: 'c' }]);
+  s.setChildren(P, new Set([HC]));
+  s.applyHook({ session_id: C, hook_event_name: 'UserPromptSubmit' });
+  s.applyHook({ session_id: P, hook_event_name: 'UserPromptSubmit' });
+  c.advance(5000);
+  s.applyHook({ session_id: P, hook_event_name: 'Stop' });
+  let ctx = s.nestedContext(P);
+  assert.equal(ctx.childrenBusy, true);
+  assert.equal(ctx.turnStartAt, c.t - 5000);
+  s.applyHook({ session_id: C, hook_event_name: 'Stop' });
+  ctx = s.nestedContext(P);
+  assert.equal(ctx.childrenBusy, false);
+  assert.equal(ctx.lastChildDoneAt, c.t);
+  assert.equal(s.nestedContext(C).turnStartAt, c.t - 5000);
+});

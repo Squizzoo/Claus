@@ -75,22 +75,45 @@ test('nestedContext knows when a child finished and how long the parent turn was
   const parent = s.nestedContext(sid(1));
   assert.equal(parent.hasChildren, true);
   assert.equal(parent.isChild, false);
+  assert.equal(parent.childrenBusy, false);
   assert.equal(parent.lastChildDoneAt, childDone);
   assert.equal(parent.turnMs, 4000);
+  assert.equal(parent.turnStartAt, childDone + 3000);
   assert.equal(s.nestedContext(sid(2)).isChild, true);
   assert.equal(s.nestedContext('missing'), null);
 });
 
+test('nestedContext: a parent whose started chat still runs or waits on you knows it', () => {
+  const { s, sid, add } = store();
+  add(1, 'local_p');
+  add(2, ID_A);
+  s.setChildren(sid(1), new Set([ID_A]));
+  s.applyHook({ session_id: sid(2), hook_event_name: 'UserPromptSubmit' });
+  assert.equal(s.nestedContext(sid(1)).childrenBusy, true);
+  s.applyHook({ session_id: sid(2), hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion' });
+  assert.equal(s.nestedContext(sid(1)).childrenBusy, true); // a question is still busy: the parent is woken only after it
+  s.applyHook({ session_id: sid(2), hook_event_name: 'Stop' });
+  assert.equal(s.nestedContext(sid(1)).childrenBusy, false);
+});
+
 test('nestedAlertDecision: one alert for a child and the parent that relays it, as chosen', () => {
-  const relay = { isChild: false, hasChildren: true, lastChildDoneAt: 100_000, doneAt: 110_000, turnMs: 4000 };
-  const final = { ...relay, turnMs: 120_000 }; // a long turn is the parent's own report
-  const late = { ...relay, lastChildDoneAt: 10_000 }; // the child finished long ago
-  const child = { isChild: true, hasChildren: false, lastChildDoneAt: 0, doneAt: 100_000, turnMs: 60_000 };
+  const relay = { isChild: false, hasChildren: true, childrenBusy: false, lastChildDoneAt: 100_000, turnStartAt: 103_000, doneAt: 110_000, turnMs: 7000 };
+  const longRelay = { ...relay, doneAt: 703_000, turnMs: 600_000 }; // a ten-minute review the child woke it for is still the relay
+  const waiting = { ...relay, childrenBusy: true, lastChildDoneAt: 0, turnStartAt: 50_000 }; // started its chats and ended its turn
+  const late = { ...relay, lastChildDoneAt: 10_000 }; // the child finished long ago: a turn you started yourself
+  const before = { ...relay, turnStartAt: 90_000 }; // the turn was already running when the child finished
+  const alone = { isChild: false, hasChildren: false, childrenBusy: false, lastChildDoneAt: 0, turnStartAt: 50_000, doneAt: 100_000, turnMs: 50_000 };
+  const child = { isChild: true, hasChildren: false, childrenBusy: false, lastChildDoneAt: 0, turnStartAt: 40_000, doneAt: 100_000, turnMs: 60_000 };
   const d = (mode, ctx, state = 'done') => N.nestedAlertDecision({ mode, state, ctx });
   assert.equal(d('both', relay), true);
-  assert.equal(d('child', relay), false); // the parent's short reply is silent
-  assert.equal(d('child', final), true);
+  assert.equal(d('both', waiting), true);
+  assert.equal(d('child', relay), false); // the parent's reply is silent
+  assert.equal(d('child', longRelay), false); // however long it takes
+  assert.equal(d('child', waiting), false); // a parent waiting on its chats is silent
   assert.equal(d('child', late), true);
+  assert.equal(d('child', before), true);
+  assert.equal(d('child', alone), true);
+  assert.equal(d('parent', waiting), true);
   assert.equal(d('child', child), true); // the finished chat always tells you
   assert.equal(d('parent', child), false); // started chats finish silently
   assert.equal(d('parent', relay), true);

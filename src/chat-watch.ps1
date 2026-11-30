@@ -6,9 +6,17 @@
 # Only the conversation a window currently shows can be seen: another tab (Code, Cowork) replaces the page in the accessibility tree.
 # Privacy: only the page address (the conversation id) and the existence of one button are looked at. No message text is read.
 param(
-  [string]$PathLike = '*\WindowsApps\Claude_*\app\Claude.exe',
   [int]$ProcessId = 0   # testing only: treat this process as Claude Desktop
 )
+
+# Claude Desktop, wherever it is installed (Microsoft Store or the classic installer): any claude.exe except the Claude Code engines,
+# which also run as claude.exe. Keep $EnginePaths the same as ENGINE_PATHS in claude-running.js (a test checks every helper).
+$EnginePaths = @('*\claude-code\*', '*\.local\bin\*', '*\.local\share\claude\*', '*\npm\*', '*\node_modules\*', '*\WinGet\*', '*\scoop\*')
+function Test-ClaudeDesktop([string]$Path) {
+  if (-not $Path -or $Path -notlike '*\claude.exe') { return $false }
+  foreach ($e in $EnginePaths) { if ($Path -like $e) { return $false } }
+  return $true
+}
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type @"
@@ -33,7 +41,7 @@ function Get-ClaudePids {
   $ids = @()
   foreach ($p in (Get-Process -Name claude -ErrorAction SilentlyContinue)) {
     if ($ProcessId) { if ($p.Id -eq $ProcessId) { $ids += $p.Id } }
-    elseif ($p.Path -like $PathLike) { $ids += $p.Id }
+    elseif (Test-ClaudeDesktop $p.Path) { $ids += $p.Id }
   }
   $pidCache.at = [DateTime]::UtcNow
   $pidCache.ids = $ids
