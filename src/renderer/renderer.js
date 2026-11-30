@@ -690,23 +690,39 @@
     petEl.addEventListener('pointerdown', grab);
     petEl.addEventListener('pointerup', grab);
 
-    // The mouse: the eyes follow the cursor, a pet that is stroked for a moment purrs, a press is a poke. Main also tells the page when the cursor
-    // has left (a click-through window gets no mouse-leave of its own). The classes survive render(), see STICKY.
+    // The mouse: the eyes follow the cursor anywhere in the window, a pet that is really stroked (a few quick sweeps left and right over its
+    // drawn body, stroke.js) purrs, a press is a poke. Main also tells the page when the cursor has left (a click-through window gets no
+    // mouse-leave of its own). The classes survive render(), see STICKY.
     let happyTimer = 0;
     let pokeTimer = 0;
-    const endHover = () => {
+    const stroke = PetStroke.createStroke();
+    const endPurr = () => {
       window.clearTimeout(happyTimer);
-      root.classList.remove('hover', 'hover-happy');
+      happyTimer = 0;
+      root.classList.remove('hover-happy');
+    };
+    /** Purrs while the stroke detector says so; a timer ends it when the strokes stop. */
+    const updatePurr = (now) => {
+      if (!stroke.petting(now)) return endPurr();
+      root.classList.add('hover-happy');
+      window.clearTimeout(happyTimer);
+      happyTimer = window.setTimeout(() => updatePurr(Date.now()), Math.max(16, stroke.until() - now));
+    };
+    const endHover = () => {
+      stroke.leave();
+      endPurr();
+      root.classList.remove('hover');
       root.style.removeProperty('--look-x');
       root.style.removeProperty('--look-y');
     };
     window.addEventListener('mousemove', (e) => {
       if (!animOn()) return;
-      if (!root.classList.contains('hover')) {
-        root.classList.add('hover');
-        happyTimer = window.setTimeout(() => root.classList.add('hover-happy'), 700);
-      }
+      root.classList.add('hover');
       const r = petEl.getBoundingClientRect();
+      // only the drawn body can be petted: not the transparent rest of the window, the shadow, the props or the bubble
+      if (tilt.contains(e.target) && r.width > 0) stroke.move(((e.clientX - r.left) * 150) / r.width, Date.now());
+      else stroke.leave();
+      updatePurr(Date.now());
       const dx = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / (r.width / 2)));
       const dy = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height / 2)) / (r.height / 2)));
       root.style.setProperty('--look-x', String(Math.round(dx * 40) / 10)); // up to 4 art pixels either way

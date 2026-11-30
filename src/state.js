@@ -293,14 +293,27 @@ class SessionStore {
 
   /**
    * What the alert filter needs to know about a chat that just finished (see notify.js nestedAlertDecision):
-   * is it a started chat, did one of its own children finish lately, and how long was its last turn.
+   * is it a started chat, do its own children still run, did one of them finish lately, and when did its last turn begin.
    */
   nestedContext(id) {
     const s = this.sessions.get(id);
     if (!s) return null;
     let lastChildDoneAt = 0;
-    for (const c of this.sessions.values()) if (c !== s && c.hostSessionId && s.childHosts.has(c.hostSessionId)) lastChildDoneAt = Math.max(lastChildDoneAt, c.doneAt);
-    return { isChild: this._parentOf(s) !== null, hasChildren: s.childHosts.size > 0, lastChildDoneAt, turnMs: s.lastTurnMs, doneAt: s.doneAt };
+    let childrenBusy = false; // a started chat still runs (or waits on you): the parent will be woken when it is done
+    for (const c of this.sessions.values()) {
+      if (c === s || !c.hostSessionId || !s.childHosts.has(c.hostSessionId)) continue;
+      lastChildDoneAt = Math.max(lastChildDoneAt, c.doneAt);
+      if (c.state === 'working' || WAITING_ON_YOU.has(c.state)) childrenBusy = true;
+    }
+    return {
+      isChild: this._parentOf(s) !== null,
+      hasChildren: s.childHosts.size > 0,
+      childrenBusy,
+      lastChildDoneAt,
+      turnMs: s.lastTurnMs,
+      doneAt: s.doneAt,
+      turnStartAt: s.doneAt ? s.doneAt - s.lastTurnMs : 0, // when the turn that just finished began
+    };
   }
 
   setUsage(id, usage) {

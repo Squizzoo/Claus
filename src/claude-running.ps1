@@ -4,9 +4,8 @@
 #          claude=none                   it is not
 #   f  ->  fg=<left>,<top>,<right>,<bottom>   the foreground window, in screen pixels
 #          fg=none                       nothing usable (a desktop, the taskbar, or a window of the pet itself)
-# Only the Desktop app counts: the Claude Code engines that also run as claude.exe live in a different folder.
+# Only the Desktop app counts: the Claude Code engines that also run as claude.exe are left out by their path (Test-ClaudeDesktop).
 param(
-  [string]$PathLike = '*\WindowsApps\Claude_*\app\Claude.exe',
   [int]$PetPid = 0   # the pet's own process: its windows are never "the window the user works in"
 )
 
@@ -26,10 +25,19 @@ public static class PetWin {
 "@
 [void][PetWin]::SetProcessDPIAware() # rectangles in real pixels; the pet converts them to its own units
 
+# Claude Desktop, wherever it is installed (Microsoft Store or the classic installer): any claude.exe except the Claude Code engines,
+# which also run as claude.exe. Keep $EnginePaths the same as ENGINE_PATHS in claude-running.js (a test checks every helper).
+$EnginePaths = @('*\claude-code\*', '*\.local\bin\*', '*\.local\share\claude\*', '*\npm\*', '*\node_modules\*', '*\WinGet\*', '*\scoop\*')
+function Test-ClaudeDesktop([string]$Path) {
+  if (-not $Path -or $Path -notlike '*\claude.exe') { return $false }
+  foreach ($e in $EnginePaths) { if ($Path -like $e) { return $false } }
+  return $true
+}
+
 $skipClasses = @('Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Progman', 'WorkerW', 'NotifyIconOverflowWindow', 'XamlExplorerHostIslandWindow')
 
 function Get-ClaudePath {
-  $p = Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -like $PathLike } | Select-Object -First 1
+  $p = Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { Test-ClaudeDesktop $_.Path } | Select-Object -First 1
   if ($p) { return "claude=$($p.Path)" }
   return 'claude=none'
 }

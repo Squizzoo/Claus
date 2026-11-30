@@ -4,6 +4,18 @@
 const { createHelper } = require('./ps-helper');
 const { parseVersion } = require('./jump-health');
 
+// Claude Desktop is any claude.exe except the Claude Code engines (which also run as claude.exe): the Store install, the classic installer
+// or any other place. Every PowerShell helper has the same list as $EnginePaths (a test keeps them equal). Patterns use PowerShell -like syntax.
+const ENGINE_PATHS = ['*\\claude-code\\*', '*\\.local\\bin\\*', '*\\.local\\share\\claude\\*', '*\\npm\\*', '*\\node_modules\\*', '*\\WinGet\\*', '*\\scoop\\*'];
+const likeToRegex = (glob) => new RegExp(`^${glob.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');
+const ENGINE_RES = ENGINE_PATHS.map(likeToRegex);
+
+/** Is this exe path Claude Desktop (and not a Claude Code engine)? The same rule as Test-ClaudeDesktop in the helpers. */
+function isDesktopPath(path) {
+  const p = String(path || '');
+  return /\\claude\.exe$/i.test(p) && !ENGINE_RES.some((re) => re.test(p));
+}
+
 /** `claude=<exe path>` -> { running: true, version }, `claude=none` -> { running: false, version: '' }, anything else -> null (no answer). */
 function parseState(line) {
   const m = /^claude=(.+)$/.exec(String(line || '').trim());
@@ -31,4 +43,4 @@ function createClaudeWatcher({ petPid = process.pid } = {}) {
   };
 }
 
-module.exports = { createClaudeWatcher, parseState, parseForeground };
+module.exports = { createClaudeWatcher, parseState, parseForeground, isDesktopPath, ENGINE_PATHS };
