@@ -11,7 +11,7 @@ param(
 
 # Claude Desktop, wherever it is installed (Microsoft Store or the classic installer): any claude.exe except the Claude Code engines,
 # which also run as claude.exe. Keep $EnginePaths the same as ENGINE_PATHS in claude-running.js (a test checks every helper).
-$EnginePaths = @('*\claude-code\*', '*\.local\bin\*', '*\.local\share\claude\*', '*\npm\*', '*\node_modules\*')
+$EnginePaths = @('*\claude-code\*', '*\.local\bin\*', '*\.local\share\claude\*', '*\npm\*', '*\node_modules\*', '*\WinGet\*', '*\scoop\*')
 function Test-ClaudeDesktop([string]$Path) {
   if (-not $Path -or $Path -notlike '*\claude.exe') { return $false }
   foreach ($e in $EnginePaths) { if ($Path -like $e) { return $false } }

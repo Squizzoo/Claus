@@ -26,11 +26,13 @@ const SNOOZE = [
 
 // A chat that started other chats (a workflow) and one of those chats finishing: the parent usually answers with a short "done" line, so there are two alerts.
 const NESTED = [
-  { id: 'child', label: 'The finished chat only (the parent stays quiet while it waits and when it passes the news on)' },
+  { id: 'child', label: 'The finished chat only (the parent stays quiet)' },
   { id: 'parent', label: 'The parent only (started chats finish silently)' },
   { id: 'both', label: 'Both' },
 ];
-const RELAY_WINDOW_MS = 60_000; // a parent whose turn begins this soon after one of its chats finished was woken by it: that turn only passes the news on
+// A parent whose turn begins this soon after one of its chats finished was woken by it (Claude Desktop does that within a few seconds): that turn
+// only passes the news on. Kept short so a turn you start yourself right after hearing the chime still alerts.
+const RELAY_WINDOW_MS = 15_000;
 
 const MAX_SNOOZE_MS = 24 * 3600_000;
 const HIDE_GRACE_MS = 4000; // a pet that no longer needs to be seen stays this long, so it does not flicker

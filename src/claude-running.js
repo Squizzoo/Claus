@@ -6,7 +6,7 @@ const { parseVersion } = require('./jump-health');
 
 // Claude Desktop is any claude.exe except the Claude Code engines (which also run as claude.exe): the Store install, the classic installer
 // or any other place. Every PowerShell helper has the same list as $EnginePaths (a test keeps them equal). Patterns use PowerShell -like syntax.
-const ENGINE_PATHS = ['*\\claude-code\\*', '*\\.local\\bin\\*', '*\\.local\\share\\claude\\*', '*\\npm\\*', '*\\node_modules\\*'];
+const ENGINE_PATHS = ['*\\claude-code\\*', '*\\.local\\bin\\*', '*\\.local\\share\\claude\\*', '*\\npm\\*', '*\\node_modules\\*', '*\\WinGet\\*', '*\\scoop\\*'];
 const likeToRegex = (glob) => new RegExp(`^${glob.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');
 const ENGINE_RES = ENGINE_PATHS.map(likeToRegex);
 

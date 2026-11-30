@@ -18,6 +18,9 @@ test('isDesktopPath: Claude Desktop wherever it is installed, never a Claude Cod
     'C:\\Users\\me\\.local\\share\\claude\\versions\\2.1.0\\claude.exe',
     'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe',
     'C:\\Users\\me\\AppData\\Roaming\\npm\\claude.exe',
+    'C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\\claude.exe',
+    'C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links\\claude.exe',
+    'C:\\Users\\me\\scoop\\shims\\claude.exe',
     'C:\\Program Files\\WindowsApps\\Claude_6\\app\\Claude-helper.exe', // not claude.exe at all
     '', null, undefined,
   ]) assert.equal(isDesktopPath(p), false, String(p));

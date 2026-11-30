@@ -189,9 +189,10 @@ function raise(w) {
   if (w === win) forgetClickThrough();
 }
 let petMenuOpen = false; // a native menu over the pet must not be covered by the pet coming back on top
+let trayMenuUntil = 0; // the tray's own right-click menu (it gives no reliable close event on Windows): no re-raise for a while after it opens
 /** Every 2 s (and after sleep, unlock or a display change): the pet and an open list are put back on top, unless you are busy with them. */
 function keepOnTop() {
-  if (SHOT_RUN || !win || win.isDestroyed() || !petShown || !win.isVisible() || drag || petMenuOpen || rowMenuOpen || slideTimer) return;
+  if (SHOT_RUN || !win || win.isDestroyed() || !petShown || !win.isVisible() || drag || petMenuOpen || rowMenuOpen || slideTimer || Date.now() < trayMenuUntil) return;
   raise(win);
   if (panelH > 0 && panelWin && !panelWin.isDestroyed()) raise(panelWin);
 }
@@ -1555,10 +1556,13 @@ function buildTray() {
     const { menu, warning } = buildTrayMenu();
     trayWarning = warning;
     updateTrayTip();
+    menu.on('menu-will-show', () => { trayMenuUntil = Date.now() + 60_000; });
+    menu.on('menu-will-close', () => { trayMenuUntil = 0; });
     tray.setContextMenu(menu);
   };
   rebuildTray();
   tray.on('click', () => askForPet());
+  tray.on('right-click', () => { trayMenuUntil = Math.max(trayMenuUntil, Date.now() + 15_000); }); // in case the menu events do not come
 }
 
 // ---------- boot ----------
