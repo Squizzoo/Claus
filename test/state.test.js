@@ -725,3 +725,169 @@ test('nestedContext: a parent knows whether its started chats still run and when
   assert.equal(ctx.lastChildDoneAt, c.t);
   assert.equal(s.nestedContext(C).turnStartAt, c.t - 5000);
 });
+
+test('syncRegistry: two files for one chat count once, the newest status wins', () => {
+  const c = clock();
+  const st = new SessionStore({ now: c.now });
+  const base = { sessionId: SID, cwd: 'C:\\x\\proj' };
+  const stale = { ...base, pid: 1, status: 'busy', statusUpdatedAt: c.t - 60_000 };
+  const fresh = { ...base, pid: 2, status: 'idle', statusUpdatedAt: c.t - 50_000 };
+  st.syncRegistry([fresh, stale]);
+  assert.equal(st.snapshot().sessions.length, 1);
+  assert.equal(st.sessions.get(SID).state, 'idle', 'the old busy file does not make the chat work');
+  assert.equal(st.sessions.get(SID).pid, 2);
+  st.syncRegistry([stale, fresh]);
+  assert.equal(st.sessions.get(SID).pid, 2, 'order in the folder does not matter');
+});
+
+test('a turn that ends with a question for you is a question, and seeing the chat clears it', () => {
+  const c = clock();
+  const st = new SessionStore({ now: c.now });
+  const wrap = (asks) => hook('PostToolUse', { tool_name: 'mcp__ccd_turn__wrap_up', ...(asks ? { asks: true } : {}) });
+  st.applyHook(hook('UserPromptSubmit'));
+  c.advance(5000);
+  st.applyHook(wrap(true));
+  st.applyHook(hook('Stop'));
+  const s = st.sessions.get(SID);
+  assert.equal(s.state, 'question');
+  assert.equal(s.lastTurnMs, 5000, 'it still ends the turn');
+  assert.equal(s.turnStart, 0);
+  st.syncRegistry([{ sessionId: SID, hostSessionId: 'local_x', status: 'idle', statusUpdatedAt: c.t }]);
+  assert.equal(s.state, 'question', 'an idle registry does not clear it');
+  st.markViewing('local_x');
+  st.markViewing('local_x');
+  assert.equal(s.state, 'idle', 'seen counts like a finished chat');
+
+  st.applyHook(hook('UserPromptSubmit'));
+  st.applyHook(wrap(true));
+  st.applyHook(hook('Stop'));
+  assert.equal(st.dismiss(SID), true, 'jumping to it clears it too');
+  assert.equal(s.state, 'idle');
+
+  st.applyHook(hook('UserPromptSubmit'));
+  st.applyHook(wrap(false));
+  st.applyHook(hook('Stop'));
+  assert.equal(s.state, 'done', 'a summary without a question is just done');
+
+  st.applyHook(hook('UserPromptSubmit'));
+  st.applyHook(wrap(true));
+  st.applyHook(hook('PostToolUse', { tool_name: 'Bash' }));
+  st.applyHook(hook('Stop'));
+  assert.equal(s.state, 'done', 'a question followed by more work does not count');
+
+  st.applyHook(hook('UserPromptSubmit'));
+  st.applyHook(wrap(true));
+  st.applyHook(hook('StopFailure'));
+  assert.equal(s.state, 'done');
+  st.applyHook(hook('UserPromptSubmit'));
+  st.applyHook(hook('Stop'));
+  assert.equal(s.state, 'done', 'an old ask never sticks to a later turn');
+});
+
+test('an AskUserQuestion question is not cleared by seeing the chat', () => {
+  const st = new SessionStore({ now: clock().now });
+  st.applyHook(hook('UserPromptSubmit'));
+  st.applyHook(hook('PreToolUse', { tool_name: 'AskUserQuestion' }));
+  st.syncRegistry([{ sessionId: SID, hostSessionId: 'local_x', status: 'busy', statusUpdatedAt: 1 }]);
+  st.markViewing('local_x');
+  st.markViewing('local_x');
+  assert.equal(st.sessions.get(SID).state, 'question');
+  assert.equal(st.dismiss(SID), false);
+});
+
+test('registry "waiting": a wait that fires no hook still shows, and ends with the wait', () => {
+  const c = clock();
+  const st = new SessionStore({ now: c.now });
+  const reg = (status, waitingFor = '') => st.syncRegistry([{ sessionId: SID, status, waitingFor, statusUpdatedAt: c.t }]);
+  st.applyHook(hook('UserPromptSubmit'));
+  const s = st.sessions.get(SID);
+  c.advance(2000);
+  reg('waiting', 'dialog');
+  assert.equal(s.state, 'working', 'a dialog the user opened is no reason to call them');
+  c.advance(2000);
+  reg('waiting', 'input');
+  assert.equal(s.state, 'question');
+  c.advance(5000);
+  reg('busy');
+  assert.equal(s.state, 'working', 'answered: the chat runs again');
+
+  c.advance(2000);
+  reg('waiting', 'sandbox');
+  assert.equal(s.state, 'approval');
+  c.advance(5000);
+  reg('idle');
+  assert.equal(s.state, 'idle', 'cancelled: the wait the registry reported is over');
+});
+
+test('registry "waiting" never replaces or clears what a hook said', () => {
+  const c = clock();
+  const st = new SessionStore({ now: c.now });
+  const reg = (status, waitingFor = '') => st.syncRegistry([{ sessionId: SID, status, waitingFor, statusUpdatedAt: c.t }]);
+  st.applyHook(hook('UserPromptSubmit'));
+  c.advance(1000);
+  st.applyHook(hook('PermissionRequest', { tool_name: 'Bash' }));
+  const s = st.sessions.get(SID);
+  c.advance(1000);
+  reg('waiting', 'input');
+  assert.equal(s.state, 'approval');
+  c.advance(5000);
+  reg('idle');
+  assert.equal(s.state, 'approval', 'a hook approval is not cleared by an idle registry');
+  // an old wait (written before the chat's current state) is ignored
+  st.applyHook(hook('PostToolUse', { tool_name: 'Bash' }));
+  st.syncRegistry([{ sessionId: SID, status: 'waiting', waitingFor: 'input', statusUpdatedAt: c.t - 10_000 }]);
+  assert.equal(s.state, 'working');
+});
+
+test('a turn-end question alerts once but never nags, and the x clears it (undoable)', () => {
+  const c = clock();
+  const st = new SessionStore({ now: c.now, impatientMs: 60_000 });
+  st.applyHook(hook('UserPromptSubmit'));
+  st.applyHook(hook('PostToolUse', { tool_name: 'mcp__ccd_turn__wrap_up', asks: true }));
+  st.applyHook(hook('Stop'));
+  const s = st.sessions.get(SID);
+  assert.equal(s.state, 'question');
+  assert.ok(st.alerts.some((a) => a.id === SID && a.state === 'question'), 'one question alert');
+  c.advance(10 * 60_000);
+  assert.equal(st.tickOverdue(), false, 'never angry');
+  assert.equal(st.tickReminders(60_000), false, 'never repeats');
+  assert.equal(st.snapshot().sessions[0].overdue, false);
+  assert.equal(st.snapshot().sessions[0].turnEndAsk, true);
+  assert.equal(st.dismissRow(SID), true);
+  assert.equal(s.state, 'idle');
+  assert.equal(st.undo(), true);
+  assert.equal(s.state, 'question');
+  assert.equal(s.turnEndAsk, true, 'undo gives back the same kind of question');
+  st.times.waits.length = 0;
+  st.applyHook(hook('UserPromptSubmit'));
+  assert.deepEqual(st.times.waits, [], 'no wait in the day numbers');
+});
+
+test('review fixes: a turn-end question is tagged for the nested filter, counts as finished, and ignores subagent tools', () => {
+  const c = clock();
+  const st = new SessionStore({ now: c.now });
+  st.applyHook(hook('UserPromptSubmit'));
+  st.applyHook(hook('PostToolUse', { tool_name: 'mcp__ccd_turn__wrap_up', asks: true }));
+  st.applyHook(hook('PostToolUse', { tool_name: 'Bash', sub: true })); // a background subagent finishing a tool in between
+  st.alerts.length = 0;
+  st.applyHook(hook('Stop'));
+  assert.equal(st.sessions.get(SID).state, 'question');
+  assert.deepEqual(st.alerts, [{ id: SID, state: 'question', turnEnd: true }]);
+  assert.equal(st.takeFinished().length, 1, 'counts toward finished-today and the celebration');
+  // a question that does not end the turn is not tagged
+  st.applyHook(hook('UserPromptSubmit'));
+  st.alerts.length = 0;
+  st.applyHook(hook('PreToolUse', { tool_name: 'AskUserQuestion' }));
+  assert.deepEqual(st.alerts, [{ id: SID, state: 'question' }]);
+});
+
+test('review fixes: a registry wait answered quickly ends at once, and one seen first while waiting shows', () => {
+  const c = clock();
+  const st = new SessionStore({ now: c.now });
+  st.syncRegistry([{ sessionId: SID, status: 'waiting', waitingFor: 'input', statusUpdatedAt: c.t - 30_000 }]);
+  const s = st.sessions.get(SID);
+  assert.equal(s.state, 'question', 'already waiting before the pet looked');
+  c.advance(300); // the answer comes a moment after the pet noticed
+  st.syncRegistry([{ sessionId: SID, status: 'busy', statusUpdatedAt: c.t }]);
+  assert.equal(s.state, 'working');
+});

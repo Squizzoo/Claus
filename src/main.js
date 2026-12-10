@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { SessionStore, projectKey, basename } = require('./state');
 const { readRegistry } = require('./registry');
+const { createPidCheck } = require('./pid-check');
 const { createServer, DEFAULT_PORT } = require('./server');
 const { jumpUrl } = require('./jump');
 const { focusClaude, focusWindowOf } = require('./focus');
@@ -357,7 +358,7 @@ const TRANSCRIPT_WAIT_MS = 1000; // how long a "done" alert waits for its chat's
  */
 function dispatchNew(alerts, together, petWasVisible) {
   if (!alerts.length) return;
-  const fresh = [...new Set(alerts.filter((a) => a.state === 'done' && !a.reminder && !a.id.startsWith('chat_')).map((a) => a.id))];
+  const fresh = [...new Set(alerts.filter((a) => (a.state === 'done' || a.turnEnd) && !a.reminder && !a.id.startsWith('chat_')).map((a) => a.id))];
   if (!fresh.length || SHOT_RUN) return dispatchAlerts(filterNestedAlerts(alerts), together, petWasVisible);
   let timer;
   const timeout = new Promise((resolve) => { timer = setTimeout(resolve, TRANSCRIPT_WAIT_MS); });
@@ -368,10 +369,11 @@ function dispatchNew(alerts, together, petWasVisible) {
     })
     .catch((err) => debugLog(`deliver failed: ${err.message}`));
 }
-/** A chat that started other chats and the chats it started both say "done": the setting decides which of the two alerts goes out. */
+/** A chat that started other chats and the chats it started both say "done" (or end their turn with a question): the setting decides which alert goes out. */
 function filterNestedAlerts(alerts) {
   return alerts.filter((a) => {
-    const keep = notifyLib.nestedAlertDecision({ mode: settings.notify.nested, state: a.state, ctx: store.nestedContext(a.id) });
+    // a turn that ended with a question is the parent's reply like a done (often just an offer), so the same setting decides
+    const keep = notifyLib.nestedAlertDecision({ mode: settings.notify.nested, state: a.turnEnd ? 'done' : a.state, ctx: store.nestedContext(a.id) });
     if (!keep) debugLog(`alert held back (nested, ${settings.notify.nested}) ${a.id.slice(0, 8)}`);
     return keep;
   });
@@ -777,6 +779,25 @@ async function firstRun() {
   await changeHooks('install', null);
 }
 
+// ---------- registry ----------
+// The Windows registry files whose process still runs. A file whose pid now belongs to another process (its start time differs from the
+// recorded procStart) is left out; see pid-check.js. WSL entries are checked by wsl.js instead.
+let repoll = () => {};
+let leftOut = 0;
+const pidCheck = createPidCheck({
+  ask: (pids) => (SHOT_RUN || process.platform !== 'win32' ? Promise.resolve(null) : claudeWatcher().starts(pids)),
+  onChange: () => repoll(),
+});
+function liveRegistry() {
+  const all = readRegistry();
+  pidCheck.refresh(all);
+  const kept = all.filter(pidCheck.keep);
+  const left = all.length - kept.length;
+  if (left !== leftOut) debugLog(`registry: ${left} file(s) of an ended process left out`);
+  leftOut = left;
+  return kept;
+}
+
 // ---------- WSL ----------
 // Chats of Claude Code inside WSL (opt-in). Their hooks reach the pet through the Windows curl (see wsl.js); this adds their registry,
 // read only from distros that are running right now, because looking into a stopped one would start its VM.
@@ -789,7 +810,7 @@ async function pollWsl() {
   if (!settings.system.wsl) {
     if (wslState.entries.length || wslState.running) {
       wslState = { running: 0, hooks: '', entries: [] };
-      if (store.syncRegistry([...readRegistry()])) push();
+      if (store.syncRegistry([...liveRegistry()])) push();
     }
     return;
   }
@@ -820,7 +841,7 @@ async function pollWsl() {
     wslState = { running: running.length, hooks, entries };
     if (changed) {
       debugLog(`wsl: ${running.length} running, ${entries.length} chats`);
-      store.syncRegistry([...readRegistry(), ...entries]);
+      store.syncRegistry([...liveRegistry(), ...entries]);
       push();
       sendSettings();
     }
@@ -1588,9 +1609,10 @@ app.whenReady().then(async () => {
   }
 
   const poll = () => {
-    if (store.syncRegistry([...readRegistry(), ...wslState.entries])) push();
+    if (store.syncRegistry([...liveRegistry(), ...wslState.entries])) push();
     else if (store.takeActivity()) pushActivity();
   };
+  repoll = poll;
   poll();
   setInterval(poll, 2000);
   setInterval(() => {

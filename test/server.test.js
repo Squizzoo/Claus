@@ -93,3 +93,22 @@ test('receiver only listens on loopback', async () => {
     await srv.close();
   }
 });
+
+test('pick: an end-of-turn question becomes a plain yes, never its text', () => {
+  const wrap = (input) => pick({ session_id: 's1', hook_event_name: 'PostToolUse', tool_name: 'mcp__ccd_turn__wrap_up', tool_input: input, tool_response: 'x' });
+  const asked = wrap({ recap: 'private recap', ask: 'Push the branch now?', actions: [{ label: 'Yes' }] });
+  assert.equal(asked.asks, true);
+  assert.equal(JSON.stringify(asked).includes('Push the branch'), false);
+  assert.equal(JSON.stringify(asked).includes('private recap'), false);
+  assert.equal('asks' in wrap({ recap: 'only a recap' }), false);
+  assert.equal('asks' in wrap({ recap: 'r', ask: '   ' }), false);
+  assert.equal('asks' in wrap(null), false);
+  assert.equal('asks' in pick({ session_id: 's1', hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { ask: 'x' } }), false);
+});
+
+test('pick: a hook from inside a subagent is flagged, its id is not kept', () => {
+  const p = pick({ session_id: 's1', hook_event_name: 'PostToolUse', tool_name: 'Bash', agent_id: 'agent-123', agent_type: 'Explore' });
+  assert.equal(p.sub, true);
+  assert.equal(JSON.stringify(p).includes('agent-123'), false);
+  assert.equal('sub' in pick({ session_id: 's1', hook_event_name: 'PostToolUse', tool_name: 'Bash' }), false);
+});

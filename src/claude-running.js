@@ -32,6 +32,18 @@ function parseForeground(line) {
   return r > l && b > t ? { x: l, y: t, width: r - l, height: b - t } : null;
 }
 
+/** `p=12:1344...,34:none` -> Map(pid -> start time string, or '' when the process is gone or unreadable); anything else -> null. */
+function parseStarts(line) {
+  const m = /^p=(.*)$/.exec(String(line || '').trim());
+  if (!m) return null;
+  const out = new Map();
+  for (const part of m[1].split(',')) {
+    const pm = /^(\d{1,10}):(\d{1,20}|none)$/.exec(part);
+    if (pm) out.set(Number(pm[1]), pm[2] === 'none' ? '' : pm[2]);
+  }
+  return out;
+}
+
 function createClaudeWatcher({ petPid = process.pid } = {}) {
   const helper = createHelper('claude-running.ps1', { extraArgs: ['-PetPid', String(petPid)], timeoutMs: 6000 });
   return {
@@ -39,8 +51,13 @@ function createClaudeWatcher({ petPid = process.pid } = {}) {
     state: async () => parseState(await helper.ask('s')),
     /** The foreground window's rectangle in screen pixels, or null. */
     foreground: async () => parseForeground(await helper.ask('f')),
+    /** When each of these processes started (see parseStarts), or null. */
+    starts: async (pids) => {
+      const list = pids.filter((p) => Number.isInteger(p) && p > 0);
+      return list.length ? parseStarts(await helper.ask(`p ${list.join(',')}`)) : new Map();
+    },
     stop: helper.stop,
   };
 }
 
-module.exports = { createClaudeWatcher, parseState, parseForeground, isDesktopPath, ENGINE_PATHS };
+module.exports = { createClaudeWatcher, parseState, parseForeground, parseStarts, isDesktopPath, ENGINE_PATHS };
