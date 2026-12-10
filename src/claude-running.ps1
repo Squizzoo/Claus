@@ -4,6 +4,7 @@
 #          claude=none                   it is not
 #   f  ->  fg=<left>,<top>,<right>,<bottom>   the foreground window, in screen pixels
 #          fg=none                       nothing usable (a desktop, the taskbar, or a window of the pet itself)
+#   p <pid>,<pid>  ->  p=<pid>:<start>,<pid>:none   when each process started (Windows file time, 100 ns since 1601), none = gone or unreadable
 # Only the Desktop app counts: the Claude Code engines that also run as claude.exe are left out by their path (Test-ClaudeDesktop).
 param(
   [int]$PetPid = 0   # the pet's own process: its windows are never "the window the user works in"
@@ -56,12 +57,24 @@ function Get-Foreground {
   return "fg=$($r.Left),$($r.Top),$($r.Right),$($r.Bottom)"
 }
 
-while ($null -ne ($line = [Console]::In.ReadLine())) {
-  $answer = switch ($line.Trim()) {
-    's' { Get-ClaudePath }
-    'f' { Get-Foreground }
-    default { 'unknown' }
+# Start times let the pet tell a chat's own process from a later one that got the same pid (the registry file outlives its process).
+function Get-Starts([string]$List) {
+  $parts = foreach ($t in ($List -split ',')) {
+    $id = 0
+    if (-not [int]::TryParse($t.Trim(), [ref]$id) -or $id -le 0) { continue }
+    $start = 'none'
+    try { $start = (Get-Process -Id $id -ErrorAction Stop).StartTime.ToFileTimeUtc() } catch { }
+    "${id}:$start"
   }
+  return "p=$($parts -join ',')"
+}
+
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $q = $line.Trim()
+  $answer = if ($q -eq 's') { Get-ClaudePath }
+    elseif ($q -eq 'f') { Get-Foreground }
+    elseif ($q -like 'p *') { Get-Starts $q.Substring(2) }
+    else { 'unknown' }
   [Console]::Out.WriteLine($answer)
   [Console]::Out.Flush()
 }

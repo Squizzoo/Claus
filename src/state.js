@@ -9,6 +9,7 @@
 //   approval  Claude needs a permission approval
 
 const { badgeTokens } = require('./usage');
+const { newestPerSession } = require('./registry');
 
 const PRIORITY = { idle: 0, working: 1, done: 2, question: 3, approval: 4 };
 const ATTENTION = new Set(['done', 'question', 'approval']);
@@ -85,6 +86,11 @@ function basename(p) {
 }
 
 const WAITING_ON_YOU = new Set(['question', 'approval']);
+// Seeing the chat (jumping to it, or having it open in front) clears a finished chat and a turn that ended with a question for you.
+const seenClears = (s) => s.state === 'done' || (s.state === 'question' && s.turnEndAsk);
+// Waiting on you in earnest: a question or approval the chat cannot go past. A turn that ended with a question (often just an offer such as
+// "Commit?") alerts once like any question, but never turns the pet angry, never repeats and is no wait in the day's numbers.
+const waitsOnYou = (s) => WAITING_ON_YOU.has(s.state) && !s.turnEndAsk;
 const DEFAULT_IMPATIENT_MS = 120_000;
 const UNDO_MS = 15_000;
 
@@ -125,7 +131,7 @@ class SessionStore {
 
   /** A chat that asked you something and has waited longer than the patience. */
   _isOverdue(s) {
-    return this.impatientMs > 0 && !this._isMuted(s) && WAITING_ON_YOU.has(s.state) && this.now() - s.since >= this.impatientMs;
+    return this.impatientMs > 0 && !this._isMuted(s) && waitsOnYou(s) && this.now() - s.since >= this.impatientMs;
   }
 
   /**
@@ -154,7 +160,7 @@ class SessionStore {
     let raised = false;
     const now = this.now();
     for (const s of this.sessions.values()) {
-      if (!WAITING_ON_YOU.has(s.state) || this._isMuted(s)) continue;
+      if (!waitsOnYou(s) || this._isMuted(s)) continue;
       if (now - Math.max(s.since, s.remindedAt || 0) >= remindMs) {
         s.remindedAt = now;
         this.alerts.push({ id: s.id, state: s.state, reminder: true });
@@ -182,6 +188,10 @@ class SessionStore {
         pid: 0,
         pidDomain: '',
         inRegistry: false,
+        endAsk: false, // the last tool of this turn was an end-of-turn question (see applyHook)
+        waitFromRegistry: false, // this question or approval came from the registry status "waiting", not from a hook
+        registryWaitAt: 0, // the registry's statusUpdatedAt of that wait
+        turnEndAsk: false, // this question is such an end-of-turn question: seeing the chat clears it, like done
         registryStatus: null,
         registryStatusAt: 0,
         childHosts: new Set(), // Desktop ids of the chats this chat started (read from its transcript, see children.js)
@@ -199,22 +209,26 @@ class SessionStore {
   _set(s, state, at) {
     if (s.state === state) return false;
     const before = s.state;
+    const beforeWaits = waitsOnYou(s);
+    if (state !== 'question') s.turnEndAsk = false; // set by applyHook just before a question that ends the turn
+    s.waitFromRegistry = false; // set by syncRegistry right after a wait only the registry reported
+    const endsTurn = state === 'done' || (state === 'question' && s.turnEndAsk);
     const now = at && at <= this.now() ? at : this.now();
     // A wait only counts when the chat then ran again: a cancelled question that is left alone says nothing about you.
     // Either way the time spent waiting is not time Claude spent working.
     // A question that turns into an approval is one wait, so the pieces are added up until the chat runs again.
-    if (WAITING_ON_YOU.has(before)) {
+    if (beforeWaits) {
       s.turnWaitMs += now - s.since;
       s.pendingWaitMs += now - s.since;
     }
     if (state === 'working' && s.pendingWaitMs > 0 && !this._isMuted(s)) this.times.waits.push(s.pendingWaitMs);
     if (!WAITING_ON_YOU.has(state)) s.pendingWaitMs = 0;
     // A turn ends when the chat finishes or goes idle: the time it spent working is the turn minus what it waited on you.
-    if (state === 'done') {
+    if (endsTurn) {
       s.lastTurnMs = s.turnStart ? Math.max(0, now - s.turnStart) : 0;
       s.doneAt = now;
     }
-    if (s.turnStart && (state === 'idle' || state === 'done')) {
+    if (s.turnStart && (state === 'idle' || endsTurn)) {
       this.times.work.push(Math.max(0, now - s.turnStart - s.turnWaitMs));
     }
     s.state = state;
@@ -222,7 +236,7 @@ class SessionStore {
     if (state === 'working' && (before === 'idle' || before === 'done' || !s.turnStart)) {
       s.turnStart = now;
       s.turnWaitMs = 0;
-    } else if (state === 'idle' || state === 'done') {
+    } else if (state === 'idle' || endsTurn) {
       s.turnStart = 0;
       s.turnWaitMs = 0;
     }
@@ -230,8 +244,9 @@ class SessionStore {
     s.lateNotified = false;
     s.remindedAt = 0;
     s.hidden = false; // a hidden idle chat comes back as soon as it does anything
-    if (ATTENTION.has(state) && !this._isMuted(s)) this.alerts.push({ id: s.id, state });
-    if (state === 'done') this.finished.push({ id: s.id, muted: this._isMuted(s), at: this.now() });
+    // a question that ends the turn is tagged, so the nested filter can treat it like the done it replaces (main.js filterNestedAlerts)
+    if (ATTENTION.has(state) && !this._isMuted(s)) this.alerts.push(state === 'question' && endsTurn ? { id: s.id, state, turnEnd: true } : { id: s.id, state });
+    if (endsTurn) this.finished.push({ id: s.id, muted: this._isMuted(s), at: this.now() });
     return true;
   }
 
@@ -240,10 +255,24 @@ class SessionStore {
     const id = payload && payload.session_id;
     if (typeof id !== 'string' || !SESSION_ID.test(id)) return false;
     const existing = this.sessions.get(id);
-    const next = nextState(payload, existing ? existing.state : 'idle');
+    let next = nextState(payload, existing ? existing.state : 'idle');
     if (next === null) return false;
     if (next === 'removed') return this.sessions.delete(id);
     const s = this._get(id);
+    const event = payload.hook_event_name;
+    // A turn that ends with a question for you (Claude Desktop's end-of-turn question with answer buttons, `asks` from server.js pick())
+    // is not finished: it cannot go on until you answer. Its Stop makes a question that counts as the end of the turn, like done.
+    if (event === 'PostToolUse') {
+      if (!payload.sub) s.endAsk = payload.asks === true; // a background subagent's tool reports with this session id, but is not this turn's last step
+    }
+    else if (event === 'UserPromptSubmit' || event === 'PreToolUse' || event === 'StopFailure' || event === 'SessionStart') s.endAsk = false;
+    if (event === 'Stop') {
+      if (s.endAsk) {
+        next = 'question';
+        s.turnEndAsk = true;
+      }
+      s.endAsk = false;
+    }
     const prevDoing = s.doing;
     s.lastHookAt = this.now();
     if (payload.cwd && !s.cwd) s.cwd = String(payload.cwd);
@@ -251,7 +280,6 @@ class SessionStore {
     let changed = this._set(s, next) || !existing;
     // What the chat is doing: thinking once a prompt is sent, then the kind of tool it ran last. The installed hooks send PreToolUse only for
     // AskUserQuestion (hooks-install.js), so the tool comes from PostToolUse, which fires for every tool; a test keeps the two in step.
-    const event = payload.hook_event_name;
     if (next === 'working' && (event === 'PreToolUse' || event === 'PostToolUse' || event === 'UserPromptSubmit') && !(event === 'PostToolUse' && payload.tool_name === 'AskUserQuestion')) {
       const doing = event === 'UserPromptSubmit' ? 'think' : activityOf(payload.tool_name);
       s.askedDoing = ''; // a real activity: nothing older is waiting to come back
@@ -303,7 +331,7 @@ class SessionStore {
     for (const c of this.sessions.values()) {
       if (c === s || !c.hostSessionId || !s.childHosts.has(c.hostSessionId)) continue;
       lastChildDoneAt = Math.max(lastChildDoneAt, c.doneAt);
-      if (c.state === 'working' || WAITING_ON_YOU.has(c.state)) childrenBusy = true;
+      if (c.state === 'working' || waitsOnYou(c)) childrenBusy = true;
     }
     return {
       isChild: this._parentOf(s) !== null,
@@ -349,7 +377,7 @@ class SessionStore {
     const seen = new Set();
     const now = this.now();
 
-    for (const e of entries) {
+    for (const e of newestPerSession(entries)) { // two files for one chat: only the newest counts
       if (!e || !SESSION_ID.test(String(e.sessionId))) continue;
       seen.add(e.sessionId);
       const isNew = !this.sessions.has(e.sessionId);
@@ -371,7 +399,8 @@ class SessionStore {
       // Reconcile with what the registry says. Attention states are only
       // left when the registry shows the chat running again after the alert.
       if (e.status === 'busy') {
-        const resumed = (e.statusUpdatedAt || 0) > s.since + 1000;
+        // a wait only the registry reported is over as soon as the registry moved on from it (its poll noticed the wait up to 2 s late)
+        const resumed = s.waitFromRegistry ? (e.statusUpdatedAt || 0) > s.registryWaitAt : (e.statusUpdatedAt || 0) > s.since + 1000;
         if (s.state === 'idle' || s.state === 'done') changed = this._set(s, 'working') || changed;
         else if ((s.state === 'question' || s.state === 'approval') && resumed) {
           changed = this._set(s, 'working') || changed;
@@ -384,6 +413,19 @@ class SessionStore {
         const interrupted = idleSince > s.since && now - idleSince >= INTERRUPT_GRACE_MS;
         if (s.state === 'working' && (interrupted || now - s.since > STALE_WORKING_MS)) {
           changed = this._set(s, 'idle', interrupted ? idleSince : undefined) || changed;
+        } else if (s.waitFromRegistry && WAITING_ON_YOU.has(s.state) && idleSince > s.since) {
+          changed = this._set(s, 'idle') || changed; // the registry's own wait ended without the chat running again (cancelled)
+        }
+      } else if (e.status === 'waiting' && e.waitingFor && e.waitingFor !== 'dialog') {
+        // Claude Code says the chat waits for you ("Needs your input" in Claude Desktop): an MCP question such as a site permission, a sandbox
+        // or worker request. Some of these fire no hook at all. A dialog the user opened in the terminal is no reason to call them.
+        // Only a wait newer than the current state counts, and it never replaces a question or approval a hook already gave.
+        // A chat seen for the first time may already have been waiting before the pet looked.
+        if (!WAITING_ON_YOU.has(s.state) && (isNew || (e.statusUpdatedAt || 0) > s.since)) {
+          const want = e.waitingFor === 'sandbox' || e.waitingFor === 'worker' ? 'approval' : 'question';
+          changed = this._set(s, want) || changed;
+          s.waitFromRegistry = true;
+          s.registryWaitAt = e.statusUpdatedAt || 0;
         }
       }
     }
@@ -472,21 +514,21 @@ class SessionStore {
    */
   dismiss(id) {
     const s = this.sessions.get(id);
-    if (s && s.state === 'done') return this._set(s, 'idle');
+    if (s && seenClears(s)) return this._set(s, 'idle');
     return false;
   }
 
   /** True while some finished chat could be acknowledged by opening it in Claude Desktop. */
   hasOpenableDone() {
-    for (const s of this.sessions.values()) if (s.state === 'done' && s.hostSessionId) return true;
+    for (const s of this.sessions.values()) if (seenClears(s) && s.hostSessionId) return true;
     return false;
   }
 
   /**
    * The Desktop chat currently open in the foreground Claude window (its `local_<uuid>`), or null when
    * Claude is not in front. A finished chat that stays open for VIEW_REPORTS reports in a row counts as
-   * seen: it goes back to idle exactly like jumping to it. Questions and approvals are left alone, since
-   * opening the chat does not answer them. Returns true when anything changed.
+   * seen: it goes back to idle exactly like jumping to it. So does a turn that ended with a question (seenClears). Other questions and
+   * approvals are left alone, since opening the chat does not answer them. Returns true when anything changed.
    */
   markViewing(hostId) {
     if (!hostId) {
@@ -498,7 +540,7 @@ class SessionStore {
     if (this.viewing.reports < VIEW_REPORTS) return false;
     let changed = false;
     for (const s of this.sessions.values()) {
-      if (s.hostSessionId === hostId && s.state === 'done') changed = this._set(s, 'idle') || changed;
+      if (s.hostSessionId === hostId && seenClears(s)) changed = this._set(s, 'idle') || changed;
     }
     return changed;
   }
@@ -511,7 +553,7 @@ class SessionStore {
   }
 
   dismissAllDone() {
-    return this._clear([...this.sessions.values()].filter((s) => s.state === 'done'));
+    return this._clear([...this.sessions.values()].filter((s) => s.state === 'done')); // only what the footer counts as finished
   }
 
   dismissAllIdle() {
@@ -522,9 +564,9 @@ class SessionStore {
   _clear(list) {
     const items = [];
     for (const s of list) {
-      if (s.state !== 'done' && !(s.state === 'idle' && !s.hidden)) continue;
-      const before = { state: s.state, since: s.since, hidden: Boolean(s.hidden) };
-      if (s.state === 'done') this._set(s, 'idle');
+      if (!seenClears(s) && !(s.state === 'idle' && !s.hidden)) continue;
+      const before = { state: s.state, since: s.since, hidden: Boolean(s.hidden), turnEndAsk: Boolean(s.turnEndAsk) };
+      if (seenClears(s)) this._set(s, 'idle');
       else s.hidden = true;
       items.push({ id: s.id, before, after: { state: s.state, since: s.since, hidden: Boolean(s.hidden) } });
     }
@@ -550,6 +592,7 @@ class SessionStore {
       s.state = before.state;
       s.since = before.since;
       s.hidden = before.hidden;
+      s.turnEndAsk = Boolean(before.turnEndAsk);
       s.lateNotified = false;
       changed = true;
     }
@@ -645,6 +688,7 @@ class SessionStore {
         tokens: s.usage ? badgeTokens(s.usage) : null,
         lastActive: Math.max(s.since, s.lastHookAt, s.registryStatusAt),
         overdue: this._isOverdue(s),
+        turnEndAsk: Boolean(s.turnEndAsk), // a question that ended the turn: the row's x clears it, like a finished chat
         muted: this._isMuted(s),
         jumpable: Boolean(s.hostSessionId) || this._focusable(s) || s.source === 'chat', // clicking the row opens the chat, raises the window it runs in, or Claude Desktop
         terminal: !s.hostSessionId && this._focusable(s),
