@@ -69,8 +69,13 @@ click a chat ──▶ claude://code/continue?session=local_<id> ──▶ Claud
 | calm | chats open, nothing needed | registry |
 | thinking dots | a chat is working | `UserPromptSubmit`, `PostToolUse`, registry |
 | happy `✓` | a chat finished | `Stop` |
-| `?` | Claude asked you a question | `PreToolUse` (AskUserQuestion), `Notification` |
-| `!` | a chat needs approval | `PermissionRequest` |
+| `?` | Claude asked you a question, or ended its turn with a question for you (Claude Desktop's answer buttons) | `PreToolUse` (AskUserQuestion), `Notification`, `PostToolUse` + `Stop`, registry `waiting` |
+| `!` | a chat needs approval | `PermissionRequest`, registry `waiting` (sandbox or worker request) |
+
+Some waits fire no hook at all, for example a question an MCP server asks (such as a site permission). Claude Code still
+marks the chat "waiting" in its registry ("Needs your input" in Claude Desktop), and the pet shows a question for it.
+A registry file whose process has ended, even when Windows has since given its pid to another program, is ignored
+(its recorded start time must match the process), and when two files name the same chat only the newest one counts.
 
 The badge counts chats waiting for you. The pet shows the most urgent state.
 
@@ -97,7 +102,9 @@ cleared too, as soon as it has been in front for a second or two. The pet reads 
 id from the Claude window through Windows UI Automation (`src/open-chat.ps1`), and only asks while
 a finished chat is waiting. Side effect: this switches on Chromium accessibility inside Claude
 Desktop until it restarts, which costs it a little extra work. Questions and approvals are never
-cleared this way, since opening the chat does not answer them.
+cleared this way, since opening the chat does not answer them. The one exception is a turn that ended with a
+question (the answer buttons below Claude's last message): seeing it counts, like a finished chat, and so does its x.
+Such a question chimes once like any question, but it never makes the pet angry and never repeats (it is often just an offer).
 
 **The list:** chats are grouped by project (collapsible; a collapsed project still shows
 its most urgent colour). Type in the search box, or press `/`, to filter by chat or project;

@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { parseState, parseForeground, isDesktopPath, ENGINE_PATHS } = require('../src/claude-running');
+const { parseState, parseForeground, parseStarts, isDesktopPath, ENGINE_PATHS } = require('../src/claude-running');
 const { unpacked, helperScript } = require('../src/paths');
 
 test('isDesktopPath: Claude Desktop wherever it is installed, never a Claude Code engine', () => {
@@ -56,4 +56,13 @@ test('unpacked points at the asar.unpacked copy and leaves a dev path alone', ()
   assert.equal(unpacked('C:\\Users\\me\\claude-pet\\src\\x.ps1'), 'C:\\Users\\me\\claude-pet\\src\\x.ps1');
   assert.equal(unpacked('C:\\app.asar.unpacked\\src\\x.ps1'), 'C:\\app.asar.unpacked\\src\\x.ps1'); // already unpacked
   assert.ok(helperScript('claude-running.ps1').endsWith('claude-running.ps1'));
+});
+
+test('parseStarts: start time per pid, none for a process that is gone, null for no answer', () => {
+  const m = parseStarts('p=12372:134413559685089790,1:none,junk,5:');
+  assert.equal(m.get(12372), '134413559685089790'); // kept as a string: the number is above 2^53
+  assert.equal(m.get(1), '');
+  assert.equal(m.size, 2);
+  assert.equal(parseStarts('p=').size, 0);
+  for (const bad of ['', null, 'unknown', 'claude=none']) assert.equal(parseStarts(bad), null, String(bad));
 });

@@ -234,8 +234,8 @@
     );
     li.append(dot, text, hover);
 
-    if (r.state === 'done' || r.state === 'idle') {
-      const x = actButton('x', '×', r.state === 'done' ? 'Dismiss' : 'Hide from the list until it does something', false);
+    if (r.state === 'done' || r.state === 'idle' || (r.state === 'question' && r.turnEndAsk)) {
+      const x = actButton('x', '×', r.state === 'idle' ? 'Hide from the list until it does something' : 'Dismiss', false);
       x.className = 'x';
       li.append(x);
     } else {
