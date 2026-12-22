@@ -34,7 +34,7 @@
 ## Why
 
 You start a long Claude chat, switch to something else and keep glancing back to see if it is done. Claus does the
-watching: a small pet on your desktop (a cat by default, or one of 16) that tells you when any Claude chat has
+watching: a small pet on your desktop (a cat by default, or one of 18) that tells you when any Claude chat has
 **finished**, has a **question** or needs your **approval**. Click it to see all your chats; click a chat to jump straight
 to it in Claude Desktop. Drag it anywhere, including to another monitor; it remembers where you left it.
 
@@ -44,7 +44,7 @@ to it in Claude Desktop. Drag it anywhere, including to another monitor; it reme
   <img src="docs/assets/chips.png" alt="Several kinds of alerts at once" width="200">
 </p>
 
-**Highlights:** 16 pets with colours, hats and mustaches · sounds, toasts, snooze and quiet hours · an impatient pet that
+**Highlights:** 18 pets with colours, hats and mustaches · sounds, toasts, snooze and quiet hours · an impatient pet that
 gets angry when you keep it waiting · search, pin and mute chats · size, opacity, snapping, multi-monitor, click-through ·
 installer with auto-update · everything stays on your computer.
 
@@ -128,7 +128,7 @@ working.
 
 ## Make it yours
 
-**Double-click the pet** to open the settings window: a gallery of all 16 pets, a big live preview of the one you
+**Double-click the pet** to open the settings window: a gallery of all 18 pets, a big live preview of the one you
 pick (with a mood switcher, so you can see it happy, worried or angry), and tiles for colour, accessory and mustache.
 Every click applies to the real pet straight away. The *Sound* tab has the sound packs (with buttons to hear each
 one), volume, quiet hours and mute; the *Notifications* tab has snooze, Windows toasts, the repeat reminder and
@@ -138,10 +138,10 @@ the *System* tab has the Claude Code hooks, start with Windows, following Claude
 the *Stats* tab has the numbers of today and the last 30 days. *Size* and *Opacity* are under *Appearance*. Everything is remembered.
 The right-click menu (on the tray icon or on the pet) is deliberately short, see below.
 
-- **Pet:** cat, dog, bunny, bird, penguin, owl, dragon, sprout, blob, ghost, robot, alien, car, sun, moon,
+- **Pet:** cat, dog, bunny, bird, penguin, owl, dragon, sprout, blob, ghost, robot, critter, alien, car, sun, moon,
   cloud or ant. Every pet has art for every mood above (sleeping, calm, working, happy, question,
   approval and angry); the speech bubble and chips are the same for all of them.
-- **Colour, accessory and mustache:** ten colours (the flushed and angry faces follow the colour you pick), a
+- **Colour, accessory and mustache:** ten colours, and gold as a reward (the flushed and angry faces follow the colour you pick), a
   bow, top hat, crown or party hat, and a classic, handlebar or curly mustache. The mustache is a separate choice,
   so it goes with any hat. (The mustache is in the settings window only.)
 - **Idle animations:** a calm pet blinks and breathes, and every so often stretches, yawns, looks around, wags its tail (or

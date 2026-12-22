@@ -21,9 +21,26 @@ test('hooks and registry changes are events; an unchanged registry is not', () =
 
 test('only the last 50 are kept', () => {
   const e = createEvents();
-  for (let i = 0; i < 80; i++) e.hook({ session_id: 'a', hook_event_name: 'Stop' }, 'done', i);
+  for (let i = 0; i < 80; i++) e.hook({ session_id: 'a', hook_event_name: i % 2 ? 'Stop' : 'UserPromptSubmit' }, 'done', i);
   assert.equal(e.list().length, 50);
   assert.equal(e.list()[0].at, 30);
+});
+
+test('two registry files for one chat are not a change on every read', () => {
+  const e = createEvents();
+  const files = [{ sessionId: 'a', status: 'busy', statusUpdatedAt: 5 }, { sessionId: 'a', status: 'idle', statusUpdatedAt: 2 }];
+  for (let i = 0; i < 9; i++) e.registry(i % 2 ? files : [...files].reverse(), i);
+  assert.deepEqual(e.list().map((x) => x.text), ['registry new -> busy']);
+});
+
+test('busy chats do not push out the rare events: repeats are counted', () => {
+  const e = createEvents();
+  e.registry([{ sessionId: 'w', status: 'waiting', waitingFor: 'input' }], 1);
+  for (let i = 0; i < 80; i++) e.hook({ session_id: i % 2 ? 'a' : 'b', hook_event_name: 'PostToolUse' }, 'working', 2 + i);
+  const text = report(facts({ events: e.list() }));
+  assert.match(text, /registry new -> waiting \(input\)/);
+  assert.match(text, /hook PostToolUse -> working \(x40\)/);
+  assert.equal(e.list().length, 3);
 });
 
 test('nothing private gets in', () => {
