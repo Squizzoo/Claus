@@ -15,6 +15,17 @@ function setup() {
   return { st, hook, tick: (ms) => { t += ms; }, now: () => t };
 }
 
+test('back at the computer: the next reminder comes a full interval later', () => {
+  const { st, hook, tick } = setup();
+  hook('a', 'PermissionRequest', { tool_name: 'Bash' });
+  tick(20 * MIN);
+  st.restartReminders();
+  tick(MIN);
+  assert.equal(st.tickReminders(2 * MIN), false);
+  tick(MIN);
+  assert.equal(st.tickReminders(2 * MIN), true);
+});
+
 test('a chat put aside counts as nothing until its time comes, then alerts like new', () => {
   const { st, hook, tick, now } = setup();
   hook('a', 'PermissionRequest', { tool_name: 'Bash' });

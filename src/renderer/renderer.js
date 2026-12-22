@@ -598,7 +598,9 @@
   // Your own files (custom-sounds.js) come as bytes and are kept decoded; one that cannot be decoded leaves the pack's tune in place.
   const CUSTOM_MAX_S = 5;
   let custom = {};
+  let customRun = 0;
   async function loadCustom(files) {
+    const run = ++customRun;
     const next = {};
     const failed = [];
     for (const [kind, bytes] of Object.entries(files || {})) {
@@ -609,6 +611,7 @@
         failed.push(kind);
       }
     }
+    if (run !== customRun) return; // you chose or removed one meanwhile: the newer run decides
     custom = next;
     window.pet.customSoundState({ failed });
   }

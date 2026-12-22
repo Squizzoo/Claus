@@ -8,6 +8,12 @@ const { chart } = require('../src/renderer/stats');
 const day = (d, h = 12) => new Date(2026, 2, d, h);
 const MIN = 60_000;
 
+test('days older than 30 go away without a new event', () => {
+  const h = [...H.add([], { project: 'c:/a', finished: 1 }, day(1)), ...H.add([], { project: 'c:/b', finished: 1 }, day(2))];
+  assert.deepEqual(H.prune(h, day(31)).map((d) => d.day), ['2026-03-02']);
+  assert.deepEqual(H.prune(h, new Date(2026, 5, 1)), []);
+});
+
 test('events add up per day and per project', () => {
   let h = [];
   h = H.add(h, { project: 'c:/a', finished: 1 }, day(5));

@@ -104,7 +104,7 @@ function loadSettings() {
   jumpHealth = settings.jumpHealth;
   settings.streak = celebrateLib.sanitizeStreak(settings.streak);
   settings.daily = dailyLib.sanitize(settings.daily);
-  settings.history = Array.isArray(settings.history) ? historyLib.sanitize(settings.history) : historyLib.seed(settings.streak, settings.daily); // first run after an update
+  settings.history = Array.isArray(settings.history) ? historyLib.prune(historyLib.sanitize(settings.history), new Date()) : historyLib.seed(settings.streak, settings.daily); // first run after an update
   settings.rewards = rewardsLib.sanitize(settings.rewards);
   settings.look = rewardsLib.enforce(settings.look, settings.rewards, lookLib.DEFAULTS);
   settings.sounds = customSounds.sanitize(settings.sounds);
@@ -333,18 +333,23 @@ function pollAway() {
   debugLog(`away: ${change}`);
   if (change === 'back') {
     const back = away.takeReturn(store.snapshot().sessions);
-    if (back) announce({ title: 'Welcome back', body: back.text, states: back.states });
+    store.restartReminders(); // the summary is the one sound: the reminders count again from now
+    if (back) announce({ title: 'Welcome back', body: back.text, states: back.states, toastAnyway: true });
   }
   push();
 }
-/** One sound and one toast about several chats. `party` plays the celebration instead of the alert sound. A snooze silences it like any alert. */
-function announce({ title, body, states, party }) {
+/**
+ * One sound and one toast about several chats. `party` plays the celebration instead of the alert sound. A snooze silences it like any alert.
+ * The toast follows the toast setting; with `toastAnyway` it also comes while the pet is in view (you are only just back and may not look at it).
+ */
+function announce({ title, body, states, party, toastAnyway = false }) {
   if (snoozed() || !win || win.isDestroyed()) return;
   const sound = currentSound();
   if (party) celebrate(party);
   else if (sound) win.webContents.send('alert', { states, sound });
-  const { toast, toastKinds } = settings.notify;
-  if (!TOAST_ALLOWED || toast === 'off' || !states.some((s) => toastKinds[s] !== false)) return;
+  const where = toastPlace(petShown && win.isVisible());
+  if (toastAnyway) where.petVisible = false;
+  if (!TOAST_ALLOWED || !states.some((state) => notifyLib.shouldToast({ ...where, state }))) return;
   try {
     showNotice({ title, body, stay: !party }, () => {
       showPet(true, 30_000);
@@ -453,9 +458,10 @@ const TRANSCRIPT_WAIT_MS = 1000; // how long a "done" alert waits for its chat's
 function dispatchNew(alerts, together, petWasVisible) {
   if (!alerts.length) return;
   const fresh = [...new Set(alerts.filter((a) => (a.state === 'done' || a.turnEnd) && !a.reminder && !a.later && !a.id.startsWith('chat_')).map((a) => a.id))];
+  const counts = store.activityCounts(); // who works at this moment: after the wait below another chat may have finished or started
   const go = () => {
     const kept = filterNestedAlerts(alerts);
-    dispatchAlerts(allDoneOn() && !away.isAway() ? allDone.filter(kept, store.activityCounts()) : kept, together, petWasVisible);
+    dispatchAlerts(allDoneOn() && !away.isAway() ? allDone.filter(kept, counts) : kept, together, petWasVisible);
   };
   if (!fresh.length || SHOT_RUN) return go();
   let timer;
@@ -480,6 +486,17 @@ function filterNestedAlerts(alerts) {
 const FOCUS_RACE_MS = 300; // how long an alert waits to learn which chat you are looking at
 const TOAST_ALLOWED = !SHOT_RUN && (PORT === DEFAULT_PORT || process.env.CLAUDE_PET_TOAST === '1'); // test instances must not fill the Action Center
 
+/** What `shouldToast` wants to know about this moment (all but the state of the chat). */
+function toastPlace(petVisible) {
+  const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  return {
+    mode: settings.notify.toast,
+    snoozed: snoozed(),
+    petVisible,
+    cursorOnPetDisplay: cursorDisplay.id === displayFor(petPos.x, petPos.y, PET, PET).id,
+    kinds: settings.notify.toastKinds,
+  };
+}
 /** Sound, toast and peek for alerts that passed snooze and focus. */
 function deliver(alerts, together, petWasVisible) {
   if (!alerts.length || !win || win.isDestroyed()) return;
@@ -490,14 +507,7 @@ function deliver(alerts, together, petWasVisible) {
   for (const a of alerts) if (a.reminder) debugLog(`reminder ${a.id.slice(0, 8)} ${a.state}`);
   const fresh = alerts.filter((a) => !a.reminder && a.state !== 'overdue');
   if (!fresh.length || !TOAST_ALLOWED) return;
-  const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  const where = {
-    mode: settings.notify.toast,
-    snoozed: snoozed(),
-    petVisible: petWasVisible,
-    cursorOnPetDisplay: cursorDisplay.id === displayFor(petPos.x, petPos.y, PET, PET).id,
-    kinds: settings.notify.toastKinds,
-  };
+  const where = toastPlace(petWasVisible);
   const rows = store.snapshot().sessions;
   for (const a of fresh) {
     if (!notifyLib.shouldToast({ ...where, state: a.state })) continue;
@@ -1910,6 +1920,8 @@ app.whenReady().then(async () => {
     const day = celebrateLib.dayKey(new Date());
     if (day !== shownDay) {
       shownDay = day;
+      settings.history = historyLib.prune(settings.history, new Date()); // also when no new numbers are kept
+      saveSettings();
       rebuildTray(); // its "Today" line starts again too
       push();
     }

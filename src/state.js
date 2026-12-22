@@ -234,6 +234,11 @@ class SessionStore {
     return raised;
   }
 
+  /** You were just told about everything that waits (back at the computer): the next reminder comes a full interval from now. */
+  restartReminders() {
+    for (const s of this.sessions.values()) s.remindedAt = this.now();
+  }
+
   _get(id) {
     let s = this.sessions.get(id);
     if (!s) {

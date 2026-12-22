@@ -37,6 +37,12 @@ function lastDays(date, n = DAYS) {
   return Array.from({ length: n }, (_, i) => dayKey(new Date(date.getFullYear(), date.getMonth(), date.getDate() - (n - 1 - i))));
 }
 
+/** The history without the days that are older than the last 30. */
+function prune(history, date) {
+  const oldest = lastDays(date)[0];
+  return history.filter((d) => d.day >= oldest);
+}
+
 /** Adds one event on the day of `date`: {project, finished: 1} or {project, waitMs} or {project, workMs}. Same limits as the day's numbers (daily.js). */
 function add(history, event, date) {
   const e = { ...ZERO };
@@ -48,8 +54,7 @@ function add(history, event, date) {
   if (event.workMs > 0) e.workMs = ms(Math.min(event.workMs, WORK_CAP_MS));
   if (!e.finished && !e.waits && !e.workMs) return history;
   const day = dayKey(date);
-  const oldest = lastDays(date)[0];
-  const list = history.filter((d) => d.day >= oldest);
+  const list = prune(history, date);
   const d = list.find((x) => x.day === day) || { day, ...ZERO, longestMs: 0, projects: [] };
   let key = typeof event.project === 'string' && event.project.length <= MAX_KEY ? event.project : '';
   if (key && !d.projects.some((p) => p.key === key) && d.projects.filter((p) => p.key).length >= MAX_PROJECTS) key = '';
@@ -86,4 +91,4 @@ function report(history, date) {
   };
 }
 
-module.exports = { DAYS, MAX_PROJECTS, sanitize, lastDays, add, seed, report };
+module.exports = { DAYS, MAX_PROJECTS, sanitize, lastDays, prune, add, seed, report };
