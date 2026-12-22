@@ -28,7 +28,9 @@ const { createClaudeWatcher } = require('./claude-running');
 const { createCtrlWatcher } = require('./ctrl-watch');
 const wslLib = require('./wsl');
 const { createChatWatcher } = require('./chat-watch');
-const { showToast } = require('./toast');
+const { showToast, showNotice } = require('./toast');
+const { createAway } = require('./away');
+const { createAllDone } = require('./all-done');
 const { createTranscriptReader } = require('./transcript');
 const { rowMenuTemplate, vscodeUrl, terminalCommand } = require('./row-menu');
 const { trayMenuTemplate } = require('./tray-menu');
@@ -282,6 +284,62 @@ function collectFinished() {
   }
   return together;
 }
+// ---------- away: nobody is at the computer ----------
+const away = createAway();
+let screenLocked = false;
+/** Seconds without mouse or keyboard. A test instance (its own port) may read them from a file, so "away" can be tested without waiting. */
+function idleSeconds() {
+  if (process.env.CLAUDE_PET_PORT && process.env.CLAUDE_PET_IDLE_FILE) {
+    try {
+      return Number(fs.readFileSync(process.env.CLAUDE_PET_IDLE_FILE, 'utf8')) || 0;
+    } catch {
+      return 0;
+    }
+  }
+  return powerMonitor.getSystemIdleTime();
+}
+function pollAway() {
+  const change = away.update({ limitMin: settings.notify.awayMin, idleSec: settings.notify.awayMin ? idleSeconds() : 0, locked: screenLocked });
+  if (!change) return;
+  debugLog(`away: ${change}`);
+  if (change === 'back') {
+    const back = away.takeReturn(store.snapshot().sessions);
+    if (back) announce({ title: 'Welcome back', body: back.text, states: back.states });
+  }
+  push();
+}
+/** One sound and one toast about several chats. `party` plays the celebration instead of the alert sound. A snooze silences it like any alert. */
+function announce({ title, body, states, party }) {
+  if (snoozed() || !win || win.isDestroyed()) return;
+  const sound = currentSound();
+  if (party) celebrate(party);
+  else if (sound) win.webContents.send('alert', { states, sound });
+  const { toast, toastKinds } = settings.notify;
+  if (!TOAST_ALLOWED || toast === 'off' || !states.some((s) => toastKinds[s] !== false)) return;
+  try {
+    showNotice({ title, body, stay: !party }, () => {
+      showPet(true, 30_000);
+      setPanel(120); // the list window then asks for its real height
+    }, () => debugLog(`toast shown: ${title}`));
+  } catch (err) {
+    debugLog(`toast failed: ${err.message}`);
+  }
+}
+
+// ---------- one alert when the last chat finishes ----------
+const allDone = createAllDone();
+const allDoneOn = () => settings.notify.allDone === 'last';
+function pollAllDone() {
+  const say = allDone.tick({ now: Date.now(), ...store.activityCounts(), enabled: allDoneOn(), isDone: (id) => {
+    const info = store.infoOf(id);
+    return Boolean(info) && info.state === 'done' && !info.remindAt;
+  } });
+  if (!say) return;
+  debugLog(`all done: ${say.all ? `${say.count} chats` : 'only one'}`);
+  if (away.isAway() || !say.all) dispatchAlerts(say.ids.map((id) => ({ id, state: 'done' })), 0, petShown && win.isVisible());
+  else announce({ title: 'All chats are finished', body: `${say.count} chats finished, nothing is running`, states: ['done'], party: say.count });
+}
+
 function celebrate(count) {
   if (win && !win.isDestroyed()) win.webContents.send('celebrate', { count, sound: currentSound() });
 }
@@ -312,6 +370,7 @@ function push(opts = {}) {
     finishedToday: celebrateLib.finishedToday(settings.streak, new Date()),
     daily: todaySummary(),
     snoozeUntil: snoozed() ? settings.notify.snoozeUntil : 0,
+    awayNote: away.note(base.sessions), // what happened while you were away, until the list was looked at
     idleActions: !SHOT_RUN, // screenshots must not catch the pet half-way through a random yawn
     layout,
     petSize: PET,
@@ -319,8 +378,10 @@ function push(opts = {}) {
   win.webContents.send('state', { ...snap, expanded: false, paintId: opts.petPaintId });
   if (panelWin && !panelWin.isDestroyed()) panelWin.webContents.send('state', { ...snap, expanded: panelH > 0, paintId: opts.paintId });
   sendSettings();
-  dispatchNew(store.takeAlerts(), together, petShown && win.isVisible()); // before updateAutoHide below may show the pet
-  if (together && !SHOT_RUN) celebrate(together); // shot runs trigger it themselves, so it does not land in other pictures
+  // nobody there to see it, or finished chats are kept for one alert at the end (that one brings the party): no celebration now
+  const party = away.isAway() || allDoneOn() ? 0 : together;
+  dispatchNew(store.takeAlerts(), party, petShown && win.isVisible()); // before updateAutoHide below may show the pet
+  if (party && !SHOT_RUN) celebrate(party); // shot runs trigger it themselves, so it does not land in other pictures
   updateAutoHide(snap);
 }
 
@@ -358,14 +419,18 @@ const TRANSCRIPT_WAIT_MS = 1000; // how long a "done" alert waits for its chat's
  */
 function dispatchNew(alerts, together, petWasVisible) {
   if (!alerts.length) return;
-  const fresh = [...new Set(alerts.filter((a) => (a.state === 'done' || a.turnEnd) && !a.reminder && !a.id.startsWith('chat_')).map((a) => a.id))];
-  if (!fresh.length || SHOT_RUN) return dispatchAlerts(filterNestedAlerts(alerts), together, petWasVisible);
+  const fresh = [...new Set(alerts.filter((a) => (a.state === 'done' || a.turnEnd) && !a.reminder && !a.later && !a.id.startsWith('chat_')).map((a) => a.id))];
+  const go = () => {
+    const kept = filterNestedAlerts(alerts);
+    dispatchAlerts(allDoneOn() && !away.isAway() ? allDone.filter(kept, store.activityCounts()) : kept, together, petWasVisible);
+  };
+  if (!fresh.length || SHOT_RUN) return go();
   let timer;
   const timeout = new Promise((resolve) => { timer = setTimeout(resolve, TRANSCRIPT_WAIT_MS); });
   Promise.race([refreshTokens(fresh), timeout])
     .then(() => {
       clearTimeout(timer);
-      dispatchAlerts(filterNestedAlerts(alerts), together, petWasVisible);
+      go();
     })
     .catch((err) => debugLog(`deliver failed: ${err.message}`));
 }
@@ -373,6 +438,7 @@ function dispatchNew(alerts, together, petWasVisible) {
 function filterNestedAlerts(alerts) {
   return alerts.filter((a) => {
     // a turn that ended with a question is the parent's reply like a done (often just an offer), so the same setting decides
+    if (a.later) return true; // you asked for this one
     const keep = notifyLib.nestedAlertDecision({ mode: settings.notify.nested, state: a.turnEnd ? 'done' : a.state, ctx: store.nestedContext(a.id) });
     if (!keep) debugLog(`alert held back (nested, ${settings.notify.nested}) ${a.id.slice(0, 8)}`);
     return keep;
@@ -431,11 +497,16 @@ function openFromToast(id) {
 /** Applies snooze, then focus awareness, then delivers. Never blocks push(). */
 function dispatchAlerts(alerts, together, petWasVisible) {
   if (!alerts.length) return;
+  if (away.isAway()) {
+    debugLog(`kept while away ${alerts.length}`);
+    away.hold(alerts.map((a) => a.id));
+    return;
+  }
   if (snoozed()) {
     debugLog(`suppressed snoozed ${alerts.length}`);
     return;
   }
-  if (!alerts.some((a) => store.hostIdOf(a.id))) return deliver(alerts, together, petWasVisible);
+  if (!alerts.some((a) => !a.later && store.hostIdOf(a.id))) return deliver(alerts, together, petWasVisible);
   // The chat open in front is only known after asking the helper; an answer that is late or missing means notify as usual.
   let timer;
   const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), FOCUS_RACE_MS); });
@@ -443,7 +514,8 @@ function dispatchAlerts(alerts, together, petWasVisible) {
     .catch(() => null)
     .then((openHostId) => {
       clearTimeout(timer);
-      const kept = notifyLib.filterFocused(alerts, (id) => store.hostIdOf(id), openHostId);
+      const looking = notifyLib.filterFocused(alerts, (id) => store.hostIdOf(id), openHostId);
+      const kept = alerts.filter((a) => a.later || looking.includes(a)); // a reminder you asked for comes even when the chat is in front
       for (const a of alerts) if (!kept.includes(a)) debugLog(`suppressed focused ${a.id.slice(0, 8)} ${a.state}`);
       deliver(kept, together, petWasVisible);
     })
@@ -967,7 +1039,8 @@ async function pollChats() {
       lastChatLog = log;
       debugLog(`chat tab: ${log}`); // counts only, never ids or text
     }
-    if (store.applyChats(chats)) push();
+    // nobody there: a window in front is not being looked at
+    if (store.applyChats(away.isAway() ? chats.map((c) => ({ ...c, foreground: false })) : chats)) push();
   } finally {
     pollingChats = false;
   }
@@ -1074,7 +1147,7 @@ function settingsSnapshot() {
     daily: todaySummary(),
     quietNow: lookLib.isQuiet(new Date(), settings.look.quiet),
     notify: { ...settings.notify, snoozeUntil: snoozed() ? settings.notify.snoozeUntil : 0 },
-    notifyChoices: { toast: notifyLib.TOAST, kinds: notifyLib.KINDS, remind: notifyLib.REMIND, autoHide: notifyLib.AUTO_HIDE, snooze: notifyLib.SNOOZE, nested: notifyLib.NESTED },
+    notifyChoices: { toast: notifyLib.TOAST, kinds: notifyLib.KINDS, remind: notifyLib.REMIND, autoHide: notifyLib.AUTO_HIDE, snooze: notifyLib.SNOOZE, nested: notifyLib.NESTED, away: notifyLib.AWAY, allDone: notifyLib.ALL_DONE },
     quiet: lookLib.QUIET_ORDER.map((id) => ({ id, label: lookLib.QUIET[id].label })),
     patience: lookLib.PATIENCE,
     sizes: lookLib.SIZE_ORDER.map((id) => ({ id, label: lookLib.SIZES[id].label, px: lookLib.SIZES[id].px })),
@@ -1153,6 +1226,7 @@ function setPanel(extra) {
   panelH = next;
   if (!panelWin || panelWin.isDestroyed()) return;
   if (next === 0) {
+    away.clearNote(); // the list was open: its "while you were away" line has been read
     push();
     panelWin.hide(); // the pet is never touched
   } else if (opening) {
@@ -1388,6 +1462,7 @@ ipcMain.on('row-menu', (_e, id) => {
     const entry = { ...item, click: () => {
       debugLog(`row-menu ${item.id.startsWith('ppet:') ? 'ppet' : item.id} ${id.slice(0, 8)}`);
       if (item.id.startsWith('ppet:')) setProjectPet(info, item.id.slice(5));
+      else if (item.id.startsWith('later:')) { if (store.defer(id, Number(item.id.slice(6)))) push(); }
       else rowActions[item.id](id, info);
     } };
     delete entry.id;
@@ -1481,8 +1556,8 @@ function previewSound(req) {
 ipcMain.on('set-look', (_e, patch) => updateLook(patch));
 ipcMain.on('set-behaviour', (_e, patch) => applyBehaviour(patch));
 ipcMain.on('set-notify', (_e, patch) => {
-  const { toast, toastKinds, remindMin, autoHide, nested } = patch && typeof patch === 'object' ? patch : {};
-  updateNotify({ toast, toastKinds, remindMin, autoHide, nested }); // the snooze has its own message: only its presets are accepted
+  const { toast, toastKinds, remindMin, autoHide, nested, awayMin, allDone: last } = patch && typeof patch === 'object' ? patch : {};
+  updateNotify({ toast, toastKinds, remindMin, autoHide, nested, awayMin, allDone: last }); // the snooze has its own message: only its presets are accepted
 });
 /** Placement settings (snap, above fullscreen, monitors, click-through): validated, applied, saved. */
 function updatePlace(patch) {
@@ -1617,10 +1692,15 @@ app.whenReady().then(async () => {
   setInterval(poll, 2000);
   setInterval(() => {
     const overdue = store.tickOverdue(); // the pet turns angry when you keep it waiting
-    const reminded = !snoozed() && store.tickReminders(settings.notify.remindMin * 60_000); // and chimes again every few minutes
-    if (overdue || reminded) push();
+    const reminded = !snoozed() && !away.isAway() && store.tickReminders(settings.notify.remindMin * 60_000); // and chimes again every few minutes
+    const later = store.tickLater({ hold: snoozed() }); // chats you put aside whose time has come
+    if (overdue || reminded || later) push();
   }, 5000);
   if (!SHOT_RUN) {
+    powerMonitor.on('lock-screen', () => { screenLocked = true; pollAway(); });
+    powerMonitor.on('unlock-screen', () => { screenLocked = false; pollAway(); });
+    setInterval(pollAway, 1000);
+    setInterval(pollAllDone, 1000);
     refreshTokens();
     setInterval(() => refreshTokens(), 10_000); // chats that are still running move their total between hooks
   }
@@ -1667,7 +1747,7 @@ app.whenReady().then(async () => {
     let lastSeen; // only changes are logged
     setInterval(async () => {
       if (checking) return;
-      if (!store.hasOpenableDone()) {
+      if (away.isAway() || !store.hasOpenableDone()) { // nobody there: a chat that is open on screen has not been seen
         store.markViewing(null);
         return;
       }

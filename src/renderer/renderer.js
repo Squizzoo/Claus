@@ -54,7 +54,7 @@
   // The height the window wants. Built from the list WITHOUT the search query, so it does not jump while typing.
   function wantedHeight(state) {
     const view = PetView.buildView(state.sessions, state.prefs, '');
-    return PetView.wantedHeight(view, { density: state.prefs.density, footer: footerVisible(state), options: optsOpen }, MAX_PANEL);
+    return PetView.wantedHeight(view, { density: state.prefs.density, footer: footerVisible(state), options: optsOpen, note: Boolean(state.awayNote) }, MAX_PANEL);
   }
 
   // ---------- rendering ----------
@@ -85,7 +85,8 @@
   function rowTexts(r, showFolder) {
     const now = Date.now();
     let when;
-    if (r.overdue) when = `waiting ${PetView.formatDuration(now - r.since)}!`;
+    if (r.remindAt) when = `reminds you at ${new Date(r.remindAt).toTimeString().slice(0, 5)}`;
+    else if (r.overdue) when = `waiting ${PetView.formatDuration(now - r.since)}!`;
     else if (r.state === 'working') when = `for ${PetView.formatDuration(now - (r.turnStart || r.since))} · active ${PetView.formatAgo(now - r.lastActive)}`;
     else when = ago(r.since);
     const tokens = showTokens(r) ? ` · ${PetView.formatTokens(r.tokens)} tok` : '';
@@ -188,7 +189,7 @@
 
   function rowEl(r, showFolder) {
     const li = document.createElement('li');
-    li.className = `row s-${r.state}${r.jumpable ? '' : ' nojump'}${r.overdue ? ' late' : ''}${r.muted ? ' muted' : ''}${r.pinned ? ' pinned' : ''}${r.depth ? ` nested depth-${r.depth}` : ''}${r.childCount ? ' parent' : ''}`;
+    li.className = `row s-${r.state}${r.jumpable ? '' : ' nojump'}${r.overdue ? ' late' : ''}${r.muted ? ' muted' : ''}${r.remindAt ? ' later' : ''}${r.pinned ? ' pinned' : ''}${r.depth ? ` nested depth-${r.depth}` : ''}${r.childCount ? ' parent' : ''}`;
     li.dataset.id = r.id;
     li.dataset.jump = r.jumpable ? '1' : '';
     li.tabIndex = 0;
@@ -200,10 +201,10 @@
     const text = document.createElement('div');
     const name = document.createElement('div');
     name.className = 'name';
-    if (r.pinned || r.muted) {
+    if (r.pinned || r.muted || r.remindAt) {
       const flag = document.createElement('span');
       flag.className = 'flag';
-      flag.textContent = `${r.pinned ? '📌' : ''}${r.muted ? '🔕' : ''} `;
+      flag.textContent = `${r.pinned ? '📌' : ''}${r.muted ? '🔕' : ''}${r.remindAt ? '⏰' : ''} `;
       name.append(flag);
     }
     name.append(document.createTextNode(r.name));
@@ -420,6 +421,11 @@
       optsOpen = false;
     }
 
+    const awayNote = document.getElementById('away-note');
+    awayNote.hidden = !state.awayNote;
+    awayNote.textContent = state.awayNote || '';
+    awayNote.title = state.awayNote || '';
+
     const view = PetView.buildView(state.sessions, state.prefs, query);
     const today = state.look && state.look.streak && state.finishedToday > 0 ? `✓ ${state.finishedToday} today` : '';
     const snoozed = state.snoozeUntil > 0 ? `snoozed until ${new Date(state.snoozeUntil).toTimeString().slice(0, 5)}` : '';
@@ -438,7 +444,7 @@
     const flat = state.prefs.groupBy === 'none';
     const sig = JSON.stringify([flat, view.items.map((i) => (i.type === 'group'
       ? [i.key, i.label, i.count, i.state, i.late, i.muted, i.collapsed]
-      : [i.id, i.name, i.state, i.jumpable, i.terminal, i.overdue, i.muted, i.pinned, i.mutedChat, i.folder, i.tokens, i.depth, i.childCount, i.since && (i.overdue ? Math.floor((Date.now() - i.since) / 60000) : ago(i.since))]))]);
+      : [i.id, i.name, i.state, i.jumpable, i.terminal, i.overdue, i.muted, i.remindAt, i.pinned, i.mutedChat, i.folder, i.tokens, i.depth, i.childCount, i.since && (i.overdue ? Math.floor((Date.now() - i.since) / 60000) : ago(i.since))]))]);
     if (sig !== listSig) {
       listSig = sig;
       const keep = focusedKey();

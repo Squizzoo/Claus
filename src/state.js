@@ -93,6 +93,12 @@ const seenClears = (s) => s.state === 'done' || (s.state === 'question' && s.tur
 const waitsOnYou = (s) => WAITING_ON_YOU.has(s.state) && !s.turnEndAsk;
 const DEFAULT_IMPATIENT_MS = 120_000;
 const UNDO_MS = 15_000;
+// "Remind me later" on a chat that finished or waits for you.
+const LATER = [
+  { min: 15, label: 'In 15 minutes' },
+  { min: 60, label: 'In 1 hour' },
+  { min: 180, label: 'In 3 hours' },
+];
 
 /**
  * The one key a project is known by: grouping, muting and pinning all use it. Hook and registry
@@ -131,7 +137,65 @@ class SessionStore {
 
   /** A chat that asked you something and has waited longer than the patience. */
   _isOverdue(s) {
-    return this.impatientMs > 0 && !this._isMuted(s) && waitsOnYou(s) && this.now() - s.since >= this.impatientMs;
+    return this.impatientMs > 0 && !this._isMuted(s) && !s.remindAt && waitsOnYou(s) && this.now() - Math.max(s.since, s.patienceFrom) >= this.impatientMs;
+  }
+
+  /**
+   * "Remind me later": a chat that needs you is put aside for `minutes` (one of LATER; 0 brings it back now). Until then it stays in the list but
+   * counts as nothing: no chip, no mood, no anger, no reminders. It ends early when the chat runs again (_set) or you open it from the pet (dismiss).
+   * Just having it on screen in Claude does not end it: you asked to be reminded. Returns true when anything changed.
+   */
+  defer(id, minutes) {
+    const s = this.sessions.get(id);
+    if (!s || !ATTENTION.has(s.state)) return false;
+    if (minutes === 0) return this._endDefer(s);
+    if (!LATER.some((l) => l.min === minutes)) return false;
+    s.remindAt = this.now() + minutes * 60_000;
+    s.laterDue = false;
+    this.alerts = this.alerts.filter((a) => a.id !== id);
+    return true;
+  }
+
+  _endDefer(s) {
+    if (!s.remindAt && !s.laterDue) return false;
+    s.remindAt = 0;
+    s.laterDue = false;
+    s.patienceFrom = this.now(); // the patience starts again now
+    s.lateNotified = false;
+    return true;
+  }
+
+  /**
+   * Call periodically: a chat whose time has come counts again and alerts like new (flagged `later`). With `hold` (snoozed) it counts again but the
+   * alert waits until the snooze is over. Returns true when anything changed.
+   */
+  tickLater({ hold = false } = {}) {
+    let changed = false;
+    for (const s of this.sessions.values()) {
+      if (s.remindAt && this.now() >= s.remindAt) {
+        this._endDefer(s);
+        s.laterDue = true;
+        changed = true;
+      }
+      if (s.laterDue && !hold) {
+        s.laterDue = false;
+        s.remindedAt = this.now();
+        if (!this._isMuted(s)) this.alerts.push({ id: s.id, state: s.state, later: true });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** How many chats work and how many wait on you right now, without the muted ones and the ones put aside. */
+  activityCounts() {
+    const n = { working: 0, waiting: 0 };
+    for (const s of this.sessions.values()) {
+      if (this._isMuted(s) || s.remindAt) continue;
+      if (s.state === 'working') n.working++;
+      else if (waitsOnYou(s)) n.waiting++;
+    }
+    return n;
   }
 
   /**
@@ -160,8 +224,8 @@ class SessionStore {
     let raised = false;
     const now = this.now();
     for (const s of this.sessions.values()) {
-      if (!waitsOnYou(s) || this._isMuted(s)) continue;
-      if (now - Math.max(s.since, s.remindedAt || 0) >= remindMs) {
+      if (!waitsOnYou(s) || this._isMuted(s) || s.remindAt || s.laterDue) continue;
+      if (now - Math.max(s.since, s.patienceFrom, s.remindedAt || 0) >= remindMs) {
         s.remindedAt = now;
         this.alerts.push({ id: s.id, state: s.state, reminder: true });
         raised = true;
@@ -179,6 +243,9 @@ class SessionStore {
         cwd: '',
         state: 'idle',
         since: this.now(),
+        remindAt: 0, // "remind me later": when to alert again; 0 = not put aside
+        laterDue: false, // that time has come but the alert still has to go out (snoozed)
+        patienceFrom: 0, // the patience counts from here when it is later than `since`
         turnStart: 0, // when the current turn began (kept across questions and approvals); 0 while idle or done
         turnWaitMs: 0, // how much of this turn was spent waiting on you
         pendingWaitMs: 0, // the wait in progress, kept across a question that becomes an approval
@@ -241,6 +308,9 @@ class SessionStore {
       s.turnWaitMs = 0;
     }
     s.since = this.now();
+    s.remindAt = 0;
+    s.laterDue = false;
+    s.patienceFrom = 0;
     s.lateNotified = false;
     s.remindedAt = 0;
     s.hidden = false; // a hidden idle chat comes back as soon as it does anything
@@ -482,7 +552,7 @@ class SessionStore {
           // covered and stopped updating: it flips to done the moment it is brought forward.
           if (c.foreground) this.alerts = this.alerts.filter((a) => a.id !== id);
         }
-      } else if (s.state === 'done' && c.foreground) {
+      } else if (s.state === 'done' && c.foreground && !s.remindAt) {
         s.chatSeen = (s.chatSeen || 0) + 1;
         if (s.chatSeen >= VIEW_REPORTS) changed = this._set(s, 'idle') || changed;
       } else {
@@ -515,12 +585,12 @@ class SessionStore {
   dismiss(id) {
     const s = this.sessions.get(id);
     if (s && seenClears(s)) return this._set(s, 'idle');
-    return false;
+    return s ? this._endDefer(s) : false;
   }
 
   /** True while some finished chat could be acknowledged by opening it in Claude Desktop. */
   hasOpenableDone() {
-    for (const s of this.sessions.values()) if (seenClears(s) && s.hostSessionId) return true;
+    for (const s of this.sessions.values()) if (seenClears(s) && s.hostSessionId && !s.remindAt) return true;
     return false;
   }
 
@@ -540,7 +610,7 @@ class SessionStore {
     if (this.viewing.reports < VIEW_REPORTS) return false;
     let changed = false;
     for (const s of this.sessions.values()) {
-      if (s.hostSessionId === hostId && seenClears(s)) changed = this._set(s, 'idle') || changed;
+      if (s.hostSessionId === hostId && seenClears(s) && !s.remindAt) changed = this._set(s, 'idle') || changed;
     }
     return changed;
   }
@@ -553,7 +623,7 @@ class SessionStore {
   }
 
   dismissAllDone() {
-    return this._clear([...this.sessions.values()].filter((s) => s.state === 'done')); // only what the footer counts as finished
+    return this._clear([...this.sessions.values()].filter((s) => s.state === 'done' && !s.remindAt)); // only what the footer counts as finished
   }
 
   dismissAllIdle() {
@@ -565,7 +635,7 @@ class SessionStore {
     const items = [];
     for (const s of list) {
       if (!seenClears(s) && !(s.state === 'idle' && !s.hidden)) continue;
-      const before = { state: s.state, since: s.since, hidden: Boolean(s.hidden), turnEndAsk: Boolean(s.turnEndAsk) };
+      const before = { state: s.state, since: s.since, hidden: Boolean(s.hidden), turnEndAsk: Boolean(s.turnEndAsk), remindAt: s.remindAt };
       if (seenClears(s)) this._set(s, 'idle');
       else s.hidden = true;
       items.push({ id: s.id, before, after: { state: s.state, since: s.since, hidden: Boolean(s.hidden) } });
@@ -593,6 +663,7 @@ class SessionStore {
       s.since = before.since;
       s.hidden = before.hidden;
       s.turnEndAsk = Boolean(before.turnEndAsk);
+      s.remindAt = before.remindAt || 0;
       s.lateNotified = false;
       changed = true;
     }
@@ -632,9 +703,9 @@ class SessionStore {
     const types = { approval: 0, question: 0, done: 0 }; // chats per kind of notification
     const counts = { done: 0, idle: 0 }; // what the bulk buttons would clear
     for (const s of list) {
-      if (s.state === 'done') counts.done++;
+      if (s.state === 'done' && !s.remindAt) counts.done++;
       else if (s.state === 'idle') counts.idle++;
-      if (this._isMuted(s)) continue; // muted chats stay in the list but never move the pet
+      if (this._isMuted(s) || s.remindAt) continue; // muted chats and chats put aside stay in the list but never move the pet
       if (PRIORITY[s.state] > PRIORITY[mood]) mood = s.state;
       if (ATTENTION.has(s.state)) {
         attention++;
@@ -690,6 +761,7 @@ class SessionStore {
         overdue: this._isOverdue(s),
         turnEndAsk: Boolean(s.turnEndAsk), // a question that ended the turn: the row's x clears it, like a finished chat
         muted: this._isMuted(s),
+        remindAt: s.remindAt,
         jumpable: Boolean(s.hostSessionId) || this._focusable(s) || s.source === 'chat', // clicking the row opens the chat, raises the window it runs in, or Claude Desktop
         terminal: !s.hostSessionId && this._focusable(s),
         chat: s.source === 'chat',
@@ -709,7 +781,7 @@ class SessionStore {
   infoOf(id) {
     const s = this.sessions.get(id);
     if (!s) return null;
-    return { sessionId: s.id, cwd: s.cwd, hostSessionId: s.hostSessionId, pid: s.pid, focusable: this._focusable(s), entrypoint: s.entrypoint, chat: s.source === 'chat' };
+    return { sessionId: s.id, cwd: s.cwd, hostSessionId: s.hostSessionId, pid: s.pid, focusable: this._focusable(s), entrypoint: s.entrypoint, chat: s.source === 'chat', state: s.state, remindAt: s.remindAt };
   }
 
   /** Registry data needed to open a chat; kept out of the UI snapshot. */
@@ -719,4 +791,4 @@ class SessionStore {
   }
 }
 
-module.exports = { SessionStore, nextState, activityOf, ACTIVITIES, MARATHON_MS, PRIORITY, ATTENTION, SESSION_ID, DEFAULT_IMPATIENT_MS, UNDO_MS, VIEW_REPORTS, basename, projectKey };
+module.exports = { SessionStore, LATER, nextState, activityOf, ACTIVITIES, MARATHON_MS, PRIORITY, ATTENTION, SESSION_ID, DEFAULT_IMPATIENT_MS, UNDO_MS, VIEW_REPORTS, basename, projectKey };

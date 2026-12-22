@@ -146,7 +146,7 @@ function effectiveLook(sessions, base, projectLooks) {
   const looks = projectLooks && typeof projectLooks === 'object' ? projectLooks : {};
   let best = null;
   for (const s of sessions || []) {
-    if (s.muted || !NEEDS_YOU.has(s.state)) continue;
+    if (s.muted || s.remindAt || !NEEDS_YOU.has(s.state)) continue;
     if (!best || s.since > best.since || (s.since === best.since && s.id < best.id)) best = s;
   }
   if (!best || !best.project || !ownKey(looks, best.project)) return base; // the newest chat that needs you has no pet of its own: the global one

@@ -251,7 +251,7 @@
     }
     window.pet.setPlace(patch);
   }
-  const notifyRows = { snooze: [], toast: [], remind: [], autohide: [], nested: [] };
+  const notifyRows = { snooze: [], toast: [], remind: [], autohide: [], nested: [], away: [], allDone: [] };
   let kindBoxes = [];
 
   $('muted').addEventListener('change', (e) => window.pet.setBehaviour({ muted: e.target.checked }));
@@ -346,6 +346,8 @@
         notifyRows.toast = segmented($('toast'), ch.toast.map((x) => [x.id, x.label]), (id) => window.pet.setNotify({ toast: id }));
         notifyRows.remind = segmented($('remind'), ch.remind.map((x) => [x.min, x.label]), (min) => window.pet.setNotify({ remindMin: min }));
         notifyRows.autohide = segmented($('autohide'), ch.autoHide.map((x) => [x.id, x.label]), (id) => window.pet.setNotify({ autoHide: id }));
+        notifyRows.away = segmented($('away'), ch.away.map((x) => [x.min, x.label]), (min) => window.pet.setNotify({ awayMin: min }));
+        notifyRows.allDone = segmented($('all-done'), ch.allDone.map((x) => [x.id, x.label]), (id) => window.pet.setNotify({ allDone: id }));
         notifyRows.nested = segmented($('nested'), ch.nested.map((x) => [x.id, x.label]), (id) => window.pet.setNotify({ nested: id }));
       }
       if (!kindBoxes.length) {
@@ -372,6 +374,8 @@
       setChecked(notifyRows.remind, (b) => b.dataset.value === String(nt.remindMin));
       setChecked(notifyRows.autohide, (b) => b.dataset.value === nt.autoHide);
       setChecked(notifyRows.nested, (b) => b.dataset.value === nt.nested);
+      setChecked(notifyRows.away, (b) => b.dataset.value === String(nt.awayMin));
+      setChecked(notifyRows.allDone, (b) => b.dataset.value === nt.allDone);
       const note = $('snooze-note');
       note.hidden = !on;
       if (on) {
