@@ -82,7 +82,7 @@
         <div id="toast-kinds" class="switches"></div>
 
         <h2>While you are away</h2>
-        <p class="hint">After this long without mouse or keyboard, or as soon as the screen is locked, Claus keeps its sounds, toasts and reminders. When you are back you get one sound and one line about what still needs you.</p>
+        <p class="hint">After this long without mouse or keyboard, or as soon as the screen is locked, Claus holds back its sounds, toasts and reminders. When you are back you get one sound and one line about what still needs you.</p>
         <div id="away" class="seg" role="radiogroup" aria-label="While you are away"></div>
 
         <h2>When several chats are working</h2>
@@ -109,6 +109,11 @@
         <h2>Gets angry after waiting</h2>
         <p class="hint">When a chat has been waiting on a question or an approval for this long, the pet turns angry.</p>
         <div id="patience" class="seg" role="radiogroup" aria-label="Gets angry after waiting"></div>
+
+        <h2>Shortcut to the next chat</h2>
+        <p class="hint">Press it anywhere in Windows to open the chat that needs you most: approvals first, then questions, then finished chats. Press it again for the next one. When nothing needs you it shows the pet and its list.</p>
+        <div id="hotkey" class="seg" role="radiogroup" aria-label="Shortcut to the next chat"></div>
+        <p id="hotkey-note" class="status warn" hidden></p>
 
         <h2>Temperament</h2>
         <p class="hint">How lively the pet is most of the time: how often it stretches, hops, dances or naps while nothing needs you, and how fast it moves while a chat works. A chat that needs you always looks the way its state says.</p>
@@ -139,6 +144,10 @@
         <h2>Snap to</h2>
         <p class="hint">When you let go of the pet it settles against a screen edge or into a corner.</p>
         <div id="snap" class="seg" role="radiogroup" aria-label="Snap to"></div>
+
+        <h2>Toss</h2>
+        <p class="hint">Let go of the pet while moving it fast and it glides on in that direction, then settles as chosen above.</p>
+        <label class="switch"><input type="checkbox" id="toss"><span class="track"></span><span class="label">The pet can be tossed</span></label>
 
         <h2>Monitors</h2>
         <p class="hint">With several screens the pet can move to the screen of the window you are working in, keeping its place (bottom right stays bottom right). It waits a few seconds first, so it does not chase every click.</p>

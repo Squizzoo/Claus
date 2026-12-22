@@ -228,6 +228,7 @@
   let opacityButtons = [];
   let snapButtons = [];
   let monitorButtons = [];
+  let hotkeyButtons = [];
   $('login').addEventListener('change', (e) => window.pet.setSystem({ login: e.target.checked }));
   $('follow-claude').addEventListener('change', (e) => window.pet.setSystem({ followClaude: e.target.checked }));
   $('watch-chat').addEventListener('change', (e) => window.pet.setSystem({ watchChat: e.target.checked }));
@@ -242,6 +243,7 @@
   $('version-go').addEventListener('click', () => { const v = $('version-pick').value; if (v) window.pet.chooseVersion(v); });
   $('update-go').addEventListener('click', () => window.pet.updateAction($('update-go').dataset.action));
   $('fullscreen').addEventListener('change', (e) => place({ fullscreen: e.target.checked }));
+  $('toss').addEventListener('change', (e) => place({ toss: e.target.checked }));
   $('click-through').addEventListener('change', (e) => place({ clickThrough: e.target.checked }));
   /** Placement changes go to their own message; shown at once, confirmed by the state that comes back. */
   function place(patch) {
@@ -325,6 +327,7 @@
       setChecked(monitorButtons, (b) => b.dataset.value === st.place.monitor);
       $('fullscreen').checked = st.place.fullscreen;
       $('click-through').checked = st.place.clickThrough;
+      $('toss').checked = st.place.toss;
     }
     if (st.patience && patienceButtons.length !== st.patience.length) patienceButtons = segmented($('patience'), st.patience.map((p) => [p.min, p.label]), (min) => window.pet.setBehaviour({ impatientMin: min }));
     setChecked(patienceButtons, (b) => b.dataset.value === String(st.impatientMin));
@@ -397,6 +400,10 @@
     jn.hidden = !(jump && JUMP_NOTES[jump.status]);
     if (!jn.hidden) jn.textContent = `${JUMP_NOTES[jump.status]}${jump.version ? ` (Claude ${jump.version}${jump.okVersion && jump.okVersion !== jump.version ? `, last worked with ${jump.okVersion}` : ''})` : ''}`;
     if (!sys) return;
+    if (!hotkeyButtons.length) hotkeyButtons = segmented($('hotkey'), sys.hotkeys.map((x) => [x.id, x.label]), (id) => window.pet.setSystem({ hotkey: id }));
+    setChecked(hotkeyButtons, (b) => b.dataset.value === sys.hotkey);
+    $('hotkey-note').hidden = !sys.hotkeyFailed;
+    $('hotkey-note').textContent = 'Another program already uses this shortcut, so it does not work here. Pick another one.';
     const h = sys.hooks;
     const hs = $('hooks-state');
     hs.className = h.complete ? 'status' : 'status warn';

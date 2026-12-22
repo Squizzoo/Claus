@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage, clipboard, dialog, net, powerMonitor } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage, clipboard, dialog, net, powerMonitor, globalShortcut } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -29,6 +29,7 @@ const { createCtrlWatcher } = require('./ctrl-watch');
 const wslLib = require('./wsl');
 const { createChatWatcher } = require('./chat-watch');
 const { showToast, showNotice } = require('./toast');
+const hotkeyLib = require('./hotkey');
 const { createAway } = require('./away');
 const { createAllDone } = require('./all-done');
 const { createTranscriptReader } = require('./transcript');
@@ -534,12 +535,12 @@ const stopSlide = () => {
   clearInterval(slideTimer);
   slideTimer = null;
 };
-function slide(from, to, done) {
+function slide(from, to, done, ms = notifyLib.SLIDE_MS) {
   stopSlide();
   const t0 = Date.now();
   slideTimer = setInterval(() => {
     if (!win || win.isDestroyed()) return stopSlide();
-    const t = (Date.now() - t0) / notifyLib.SLIDE_MS;
+    const t = (Date.now() - t0) / ms;
     const p = notifyLib.slideAt(from, to, t);
     win.setBounds({ x: p.x, y: p.y, width: PET, height: PET }); // same size every tick
     if (t >= 1) {
@@ -977,6 +978,7 @@ function updateSystem(patch) {
   const before = settings.system;
   settings.system = systemLib.merge(settings.system, patch);
   if (settings.system.wsl !== before.wsl) pollWsl();
+  if (settings.system.hotkey !== before.hotkey) applyHotkey();
   if (settings.system.login !== before.login && caps().login) {
     try {
       app.setLoginItemSettings({ openAtLogin: settings.system.login });
@@ -1120,6 +1122,9 @@ function systemSnapshot() {
     login = loginCache.value;
   }
   return {
+    hotkey: settings.system.hotkey,
+    hotkeys: hotkeyLib.HOTKEYS,
+    hotkeyFailed,
     followClaude: settings.system.followClaude,
     watchChat: settings.system.watchChat,
     wsl: { enabled: settings.system.wsl, running: wslState.running, hooks: wslState.hooks },
@@ -1260,6 +1265,10 @@ ipcMain.on('open-settings', () => {
 });
 
 ipcMain.on('drag-start', () => {
+  if (slideTimer) { // caught in mid-flight: go on from where it really is, not from where it was heading
+    const b = win.getBounds();
+    petPos = { x: b.x, y: b.y };
+  }
   stopSlide();
   if (!petShown) {
     petShown = true; // grabbed while sliding out: it stays
@@ -1267,27 +1276,68 @@ ipcMain.on('drag-start', () => {
     win.setOpacity(petOpacity());
   }
   const c = screen.getCursorScreenPoint();
-  drag = { cx: c.x, cy: c.y, px: petPos.x, py: petPos.y };
+  drag = { cx: c.x, cy: c.y, px: petPos.x, py: petPos.y, path: placeLib.addSample([], { x: c.x, y: c.y, t: Date.now() }) };
   if (panelH > 0) setPanel(0);
 });
 ipcMain.on('drag-move', () => {
   if (!drag) return;
   const c = screen.getCursorScreenPoint();
+  drag.path = placeLib.addSample(drag.path, { x: c.x, y: c.y, t: Date.now() });
   petPos = { x: Math.round(drag.px + c.x - drag.cx), y: Math.round(drag.py + c.y - drag.cy) };
   // Same size every tick: avoids the window growing when crossing monitors with different scaling.
   win.setBounds(petBounds());
 });
 ipcMain.on('drag-end', () => {
   if (!drag) return;
+  const c = screen.getCursorScreenPoint();
+  const flick = settings.place.toss ? placeLib.tossVector(placeLib.addSample(drag.path, { x: c.x, y: c.y, t: Date.now() })) : null;
   drag = null;
-  petPos = clampToDisplays(petPos.x, petPos.y);
-  petPos = placeLib.snapPosition(petPos, displayFor(petPos.x, petPos.y, PET, PET).workArea, PET, settings.place.snap, MARGIN);
+  const from = { x: petPos.x, y: petPos.y };
+  let area;
+  if (flick) {
+    const to = placeLib.tossTarget(from, flick, screen.getAllDisplays().map((d) => d.workArea), displayFor(from.x, from.y, PET, PET).workArea, PET);
+    petPos = to.pos;
+    area = to.area;
+    debugLog('tossed');
+  } else {
+    petPos = clampToDisplays(petPos.x, petPos.y);
+    area = displayFor(petPos.x, petPos.y, PET, PET).workArea;
+  }
+  petPos = placeLib.snapPosition(petPos, area, PET, settings.place.snap, MARGIN);
   settings.x = petPos.x;
   settings.y = petPos.y;
   saveSettings();
-  applyBounds();
+  if (flick) slide(from, { x: petPos.x, y: petPos.y }, () => applyBounds(), placeLib.TOSS_MS);
+  else applyBounds();
   push();
 });
+
+// ---------- global shortcut: the next chat that needs you ----------
+const hotkeyRound = hotkeyLib.createRound();
+let hotkeyFailed = false; // another program owns the chosen shortcut
+function applyHotkey() {
+  if (SHOT_RUN) return;
+  globalShortcut.unregisterAll();
+  hotkeyFailed = false;
+  if (settings.system.hotkey === 'off') return;
+  try {
+    hotkeyFailed = !globalShortcut.register(settings.system.hotkey, onHotkey);
+  } catch {
+    hotkeyFailed = true;
+  }
+  debugLog(`shortcut ${hotkeyFailed ? 'refused' : 'registered'}`);
+}
+function onHotkey() {
+  const id = hotkeyRound.next(store.snapshot().sessions, Date.now());
+  debugLog(`shortcut pressed: ${id ? id.slice(0, 8) : 'nothing waits'}`);
+  if (id) {
+    jumpTo(id);
+    return;
+  }
+  if (panelH > 0) return setPanel(0); // pressed again: the list goes away
+  askForPet();
+  setPanel(120); // the list window then asks for its real height
+}
 
 /** Opens a chat in Claude Desktop and raises the window above whatever covers it. */
 async function jumpTo(id) {
@@ -1581,8 +1631,8 @@ function updatePlace(patch) {
 }
 ipcMain.on('set-place', (_e, patch) => updatePlace(patch));
 ipcMain.on('set-system', (_e, patch) => {
-  const { login, followClaude, watchChat, wsl, updateCheck } = patch && typeof patch === 'object' ? patch : {};
-  updateSystem({ login, followClaude, watchChat, wsl, updateCheck }); // setupAsked is the app's own business
+  const { login, followClaude, watchChat, wsl, updateCheck, hotkey } = patch && typeof patch === 'object' ? patch : {};
+  updateSystem({ login, followClaude, watchChat, wsl, updateCheck, hotkey }); // setupAsked is the app's own business
 });
 ipcMain.on('hooks-action', (_e, action) => {
   if (action === 'install' || action === 'uninstall') changeHooks(action, settingsWin);
@@ -1728,6 +1778,7 @@ app.whenReady().then(async () => {
     setTimeout(() => readClaudeVersion().catch(() => {}), 5000);
     setInterval(() => readClaudeVersion().catch(() => {}), 5 * 60_000);
   }
+  applyHotkey();
   armSnooze(); // a snooze that survived a restart still has to end
   // the "finished today" number starts again at midnight even when nothing else happens
   let shownDay = celebrateLib.dayKey(new Date());
@@ -1789,6 +1840,7 @@ app.whenReady().then(async () => {
 
 app.on('second-instance', () => askForPet()); // starting Claus again while it runs: show the pet, even one that Follow Claude or auto-hide keeps away
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('before-quit', () => {
   openChat.stop();
   ctrlWatcher.stop();
