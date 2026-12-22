@@ -214,6 +214,10 @@
         <div class="actions"><button type="button" id="versions-load" class="btn">Show versions</button></div>
         <div id="versions-box" class="actions" hidden><select id="version-pick" aria-label="Version"></select><button type="button" id="version-go" class="btn">Install this version...</button></div>
         <p id="versions-state" class="status"></p>
+        <h2>Diagnostics</h2>
+        <p class="hint">Something wrong? This copies a short report for a bug report: versions, settings, how many chats are in which state, and the last 50 events. It holds no chat names, folders, tool names or file paths, and nothing is sent anywhere.</p>
+        <div class="actions"><button type="button" id="diag-copy" class="btn">Copy diagnostics</button></div>
+        <pre id="diag-text" class="diag" tabindex="0" aria-label="The copied report" hidden></pre>
         <p id="version" class="hint"></p>
       </div>
     </section>

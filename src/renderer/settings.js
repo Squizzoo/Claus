@@ -305,6 +305,17 @@
       reset.hidden = !s.files[kind];
     }
   }
+  $('diag-copy').addEventListener('click', async () => {
+    const b = $('diag-copy');
+    try {
+      $('diag-text').textContent = await window.pet.copyDiagnostics();
+      $('diag-text').hidden = false;
+      b.textContent = 'Copied';
+    } catch {
+      b.textContent = 'Could not copy';
+    }
+    window.setTimeout(() => { b.textContent = 'Copy diagnostics'; }, 2500);
+  });
   $('seasonal').addEventListener('change', (e) => pick({ seasonal: e.target.checked }));
   /** Rewards that are still locked cannot be picked; the tooltip says how to get them. */
   function renderRewards(r) {

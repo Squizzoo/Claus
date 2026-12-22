@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('pet', {
   customSoundState: (state) => ipcRenderer.send('custom-sound-state', state),
   chooseSound: (kind) => ipcRenderer.send('choose-sound', kind),
   removeSound: (kind) => ipcRenderer.send('remove-sound', kind),
+  copyDiagnostics: () => ipcRenderer.invoke('copy-diagnostics'),
   clearHistory: () => ipcRenderer.send('clear-history'),
   previewSound: (req) => ipcRenderer.send('preview-sound', req),
   setNotify: (patch) => ipcRenderer.send('set-notify', patch),

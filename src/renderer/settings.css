@@ -122,6 +122,8 @@ h2:first-child { margin-top: 0; }
 .tile, .swatch { position: relative; }
 :is(.tile, .swatch):disabled::after { content: '🔒'; position: absolute; right: -4px; bottom: -4px; font-size: 11px; }
 
+.diag { max-height: 220px; overflow: auto; margin: 6px 0 14px; padding: 10px 12px; border-radius: 8px; background: var(--card); color: var(--dim); font: 11.5px/1.5 Consolas, monospace; white-space: pre-wrap; user-select: text; }
+
 /* your own sounds: one row per kind of alert */
 .own-sounds { display: grid; gap: 6px; margin-bottom: 22px; }
 .own-sound { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 30px; }

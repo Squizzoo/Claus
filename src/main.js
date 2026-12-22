@@ -31,6 +31,7 @@ const { createChatWatcher } = require('./chat-watch');
 const { showToast, showNotice } = require('./toast');
 const hotkeyLib = require('./hotkey');
 const contextLib = require('./context');
+const diagnosticsLib = require('./diagnostics');
 const rewardsLib = require('./rewards');
 const customSounds = require('./custom-sounds');
 const historyLib = require('./history');
@@ -1633,6 +1634,34 @@ function applyBehaviour(patch) {
  * stays silent in quiet hours; the settings window asks for a specific pack and kind and, as an explicit click, plays in quiet hours too.
  */
 const PREVIEW_KINDS = ['done', 'question', 'approval'];
+// ---------- diagnostics ----------
+const recent = diagnosticsLib.createEvents(); // the last hooks and registry changes, in memory only
+/** The text of "Copy diagnostics" (it also goes back to the page, which shows it). */
+function diagnosticsText() {
+  const h = hooksStatus();
+  return diagnosticsLib.report({
+    version: app.getVersion(),
+    packaged: app.isPackaged,
+    portable: IS_PORTABLE,
+    electron: process.versions.electron,
+    windows: process.getSystemVersion(),
+    displays: screen.getAllDisplays().length,
+    claude: jumpHealth.version,
+    jump: { status: jumpHealthLib.status(jumpHealth), failures: jumpHealth.failures },
+    hooks: { exists: h.exists, installed: h.installed, total: Object.keys(hooksLib.EVENTS).length },
+    sessions: store.snapshot().sessions,
+    notify: settings.notify,
+    system: settings.system,
+    place: settings.place,
+    events: recent.list(),
+  });
+}
+ipcMain.handle('copy-diagnostics', () => {
+  const text = diagnosticsText();
+  if (!process.env.CLAUDE_PET_PORT) clipboard.writeText(text); // a test instance leaves your clipboard alone
+  return text;
+});
+
 // ---------- your own sounds ----------
 const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
 let soundNote = ''; // why the last choice did not work
@@ -1810,7 +1839,10 @@ app.whenReady().then(async () => {
     port: PORT,
     onHook: (p) => {
       if (process.env.CLAUDE_PET_LOG) logEvent(p);
-      if (store.applyHook(p)) push();
+      const changed = store.applyHook(p);
+      const known = store.sessions.get(p.session_id);
+      recent.hook(p, known ? known.state : '', Date.now());
+      if (changed) push();
       else if (store.takeActivity()) pushActivity();
       if (p.hook_event_name === 'Stop' && store.sessions.has(p.session_id)) refreshTokens([p.session_id]); // a finished turn is when the total is worth knowing
     },
@@ -1824,7 +1856,9 @@ app.whenReady().then(async () => {
   }
 
   const poll = () => {
-    if (store.syncRegistry([...liveRegistry(), ...wslState.entries])) push();
+    const entries = [...liveRegistry(), ...wslState.entries];
+    recent.registry(entries, Date.now());
+    if (store.syncRegistry(entries)) push();
     else if (store.takeActivity()) pushActivity();
   };
   repoll = poll;
