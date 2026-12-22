@@ -18,7 +18,7 @@
       <button type="button" role="tab" id="tab-btn-behaviour" data-tab="behaviour" aria-selected="false" aria-controls="tab-behaviour">Behaviour</button>
       <button type="button" role="tab" id="tab-btn-window" data-tab="window" aria-selected="false" aria-controls="tab-window">Window</button>
       <button type="button" role="tab" id="tab-btn-system" data-tab="system" aria-selected="false" aria-controls="tab-system">System</button>
-      <button type="button" role="tab" id="tab-btn-today" data-tab="today" aria-selected="false" aria-controls="tab-today">Today</button>
+      <button type="button" role="tab" id="tab-btn-today" data-tab="today" aria-selected="false" aria-controls="tab-today">Stats</button>
     </nav>
   </header>
 
@@ -38,6 +38,9 @@
         <div id="skins" class="swatches" role="radiogroup" aria-label="Colour"></div>
         <h2>Accessory</h2>
         <div id="accessories" class="tiles" role="radiogroup" aria-label="Accessory"></div>
+        <p class="hint" id="rewards-text"></p>
+        <label class="switch"><input type="checkbox" id="seasonal"><span class="track"></span><span class="label">Hat of the season</span></label>
+        <p class="hint">A Santa hat in December and a pumpkin at the end of October, only while no accessory is chosen.</p>
         <h2>Mustache</h2>
         <div id="mustaches" class="tiles" role="radiogroup" aria-label="Mustache"></div>
         <h2>Size</h2>
@@ -54,6 +57,11 @@
         <h2>Sound pack</h2>
         <p class="hint">Pick a pack, and press ✓ ? ! to hear what a finished chat, a question and an approval sound like.</p>
         <div id="packs"></div>
+
+        <h2>Your own sounds</h2>
+        <p class="hint">Use a file of your own for an alert: WAV, MP3 or OGG, up to 1 MB. Claus keeps a copy and plays at most 5 seconds of it.</p>
+        <p id="sounds-note" class="status warn" hidden></p>
+        <div id="own-sounds" class="own-sounds"></div>
 
         <h2>Volume</h2>
         <div id="volume" class="seg" role="radiogroup" aria-label="Volume"></div>
@@ -81,8 +89,16 @@
         <p class="hint kinds-hint">Show a toast when:</p>
         <div id="toast-kinds" class="switches"></div>
 
+        <h2>While you are away</h2>
+        <p class="hint">After this long without mouse or keyboard, or as soon as the screen is locked, Claus holds back its sounds, toasts and reminders. When you are back you get one sound and one line about what still needs you.</p>
+        <div id="away" class="seg" role="radiogroup" aria-label="While you are away"></div>
+
+        <h2>When several chats are working</h2>
+        <p class="hint">Finished chats stay quiet while others still work, and one alert follows about 20 seconds after the last one is done. Questions and approvals always alert at once.</p>
+        <div id="all-done" class="seg" role="radiogroup" aria-label="When several chats are working"></div>
+
         <h2>Repeat reminder</h2>
-        <p class="hint">A chat that keeps waiting on a question or an approval plays its sound again after this long.</p>
+        <p class="hint">A chat that keeps waiting on a question or an approval plays its sound again after this long. To put one chat aside, right-click it in the list and pick <b>Remind me later</b>.</p>
         <div id="remind" class="seg" role="radiogroup" aria-label="Repeat reminder"></div>
 
         <h2>When a chat that started other chats finishes</h2>
@@ -102,6 +118,11 @@
         <p class="hint">When a chat has been waiting on a question or an approval for this long, the pet turns angry.</p>
         <div id="patience" class="seg" role="radiogroup" aria-label="Gets angry after waiting"></div>
 
+        <h2>Shortcut to the next chat</h2>
+        <p class="hint">Press it anywhere in Windows to open the chat that needs you most: approvals first, then questions, then finished chats. Press it again for the next one. When nothing needs you it shows the pet and its list.</p>
+        <div id="hotkey" class="seg" role="radiogroup" aria-label="Shortcut to the next chat"></div>
+        <p id="hotkey-note" class="status warn" hidden></p>
+
         <h2>Temperament</h2>
         <p class="hint">How lively the pet is most of the time: how often it stretches, hops, dances or naps while nothing needs you, and how fast it moves while a chat works. A chat that needs you always looks the way its state says.</p>
         <div id="temper" class="seg" role="radiogroup" aria-label="Temperament"></div>
@@ -119,6 +140,10 @@
         <p class="hint">A small counter in the header of the chat list. Only the date and the number are saved.</p>
         <label class="switch"><input type="checkbox" id="streak"><span class="track"></span><span class="label">Show <b id="today">0</b> finished today</span></label>
 
+        <h2>Context per chat</h2>
+        <p class="hint">How full each chat's context is, as a percentage and a thin line on its row; amber above 80%. The size is that of the chat's model. If your plan uses another size, pick it here. An unknown model shows its tokens only.</p>
+        <div id="context" class="seg" role="radiogroup" aria-label="Context per chat"></div>
+
         <h2>Tokens per chat</h2>
         <p class="hint">A token count on each row, read from the chat's own transcript file. Each line is read in memory only to pick out its id and four counters; the text is dropped at once and never stored or logged.</p>
         <label class="switch"><input type="checkbox" id="show-tokens"><span class="track"></span><span class="label">Show tokens on each row</span></label>
@@ -131,6 +156,10 @@
         <h2>Snap to</h2>
         <p class="hint">When you let go of the pet it settles against a screen edge or into a corner.</p>
         <div id="snap" class="seg" role="radiogroup" aria-label="Snap to"></div>
+
+        <h2>Toss</h2>
+        <p class="hint">Let go of the pet while moving it fast and it glides on in that direction, then settles as chosen above.</p>
+        <label class="switch"><input type="checkbox" id="toss"><span class="track"></span><span class="label">The pet can be tossed</span></label>
 
         <h2>Monitors</h2>
         <p class="hint">With several screens the pet can move to the screen of the window you are working in, keeping its place (bottom right stays bottom right). It waits a few seconds first, so it does not chase every click.</p>
@@ -185,6 +214,10 @@
         <div class="actions"><button type="button" id="versions-load" class="btn">Show versions</button></div>
         <div id="versions-box" class="actions" hidden><select id="version-pick" aria-label="Version"></select><button type="button" id="version-go" class="btn">Install this version...</button></div>
         <p id="versions-state" class="status"></p>
+        <h2>Diagnostics</h2>
+        <p class="hint">Something wrong? This copies a short report for a bug report: versions, settings, how many chats are in which state, and the last 50 events. It holds no chat names, folders, tool names or file paths, and nothing is sent anywhere.</p>
+        <div class="actions"><button type="button" id="diag-copy" class="btn">Copy diagnostics</button></div>
+        <pre id="diag-text" class="diag" tabindex="0" aria-label="The copied report" hidden></pre>
         <p id="version" class="hint"></p>
       </div>
     </section>
@@ -193,7 +226,7 @@
     <section id="tab-today" class="tab" role="tabpanel" aria-labelledby="tab-btn-today" hidden>
       <div class="col-form">
         <h2>Today</h2>
-        <p class="hint">Kept on this computer: only the date and these numbers are saved, never a chat name. It starts again at midnight.</p>
+        <p class="hint">These numbers start again at midnight.</p>
         <dl id="today-stats" class="stats">
           <div><dt>Chats finished</dt><dd id="st-finished">0</dd></div>
           <div><dt>Times a chat waited on you</dt><dd id="st-waits">0</dd></div>
@@ -202,6 +235,19 @@
           <div><dt>Time Claude spent working</dt><dd id="st-work">-</dd></div>
         </dl>
         <p class="hint">A wait counts once the chat runs again. Waits longer than 4 hours are skipped: that is a chat you walked away from.</p>
+
+        <h2>Last 30 days</h2>
+        <div id="metric" class="seg" role="radiogroup" aria-label="What the chart shows"></div>
+        <div id="chart" class="chart"></div>
+        <details class="table"><summary>Show the days as a table</summary><div id="days-table"></div></details>
+
+        <h2>Per project</h2>
+        <div id="projects-table" class="table"></div>
+
+        <h2>Keep history</h2>
+        <p class="hint">Kept on this computer only: per day the numbers above and the folder of each project, never a chat name. Days older than 30 are dropped.</p>
+        <label class="switch"><input type="checkbox" id="history"><span class="track"></span><span class="label">Keep 30 days of numbers</span></label>
+        <div class="actions gap"><button type="button" id="history-clear" class="btn">Clear history</button></div>
       </div>
     </section>
   </main>
@@ -209,6 +255,7 @@
   <script src="pets.js"></script>
   <script src="mood.js"></script>
   <script src="sounds.js"></script>
+  <script src="stats.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

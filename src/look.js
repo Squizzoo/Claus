@@ -4,6 +4,7 @@
 const PetArt = require('./renderer/pets');
 const PetSounds = require('./renderer/sounds');
 const PetMood = require('./renderer/mood');
+const { MODES } = require('./context');
 
 // Quiet hours: between `from` and `to` (hours, local time) the pet makes no sound. It still moves and shows chips.
 const QUIET = {
@@ -35,6 +36,9 @@ const DEFAULTS = {
   volume: PetSounds.DEFAULT_VOLUME,
   quiet: 'off',
   streak: true, // show "n finished today" in the list header
+  seasonal: true, // a hat of the season (December, end of October) while no accessory is chosen
+  history: true, // keep 30 days of numbers for the Stats tab
+  context: 'auto', // how full a chat's context is: against the window of its model, a fixed window, or off (context.js)
   showTokens: true, // show a chat's token count on its row
   mood: true, // mood memory: a calm pet is sleepy late at night and perky in the morning
   temper: PetMood.DEFAULT_TEMPER, // how lively the pet is most of the time: sleepy | calm | playful | hyper
@@ -53,6 +57,9 @@ function choices() {
     volume: PetSounds.VOLUMES,
     quiet: QUIET_ORDER,
     streak: [true, false],
+    seasonal: [true, false],
+    history: [true, false],
+    context: MODES.map((m) => m.id),
     showTokens: [true, false],
     mood: [true, false],
     temper: PetMood.TEMPER_ORDER,
@@ -106,6 +113,13 @@ function isQuiet(date, quietId) {
   return q.from < q.to ? h >= q.from && h < q.to : h >= q.from || h < q.to;
 }
 
+/** The hat of the season for a pet that wears nothing: 'santa' in December, 'pumpkin' from 20 to 31 October, else ''. */
+function seasonalAccessory(look, date) {
+  if (!look.seasonal || look.accessory !== 'none') return '';
+  if (date.getMonth() === 11) return 'santa';
+  return date.getMonth() === 9 && date.getDate() >= 20 ? 'pumpkin' : '';
+}
+
 // ---------- one pet per project ----------
 // A project (see projectKey in state.js) can have its own pet and skin. Only those two: size, accessory and mustache stay global.
 // The pet window is a single window; it shows the project's pet while a chat of that project needs you, otherwise the global look.
@@ -146,7 +160,7 @@ function effectiveLook(sessions, base, projectLooks) {
   const looks = projectLooks && typeof projectLooks === 'object' ? projectLooks : {};
   let best = null;
   for (const s of sessions || []) {
-    if (s.muted || !NEEDS_YOU.has(s.state)) continue;
+    if (s.muted || s.remindAt || !NEEDS_YOU.has(s.state)) continue;
     if (!best || s.since > best.since || (s.since === best.since && s.id < best.id)) best = s;
   }
   if (!best || !best.project || !ownKey(looks, best.project)) return base; // the newest chat that needs you has no pet of its own: the global one
@@ -154,4 +168,4 @@ function effectiveLook(sessions, base, projectLooks) {
   return { ...base, pet: own.pet, skin: own.skin };
 }
 
-module.exports = { DEFAULTS, sanitize, merge, choices, isQuiet, sanitizeProjectLooks, setProjectLook, effectiveLook, PROJECT_LOOK_MAX, QUIET, QUIET_ORDER, PATIENCE, BEHAVIOUR_DEFAULTS, sanitizeBehaviour, SIZES, SIZE_ORDER, OPACITIES, sizePx };
+module.exports = { DEFAULTS, sanitize, merge, choices, isQuiet, seasonalAccessory, sanitizeProjectLooks, setProjectLook, effectiveLook, PROJECT_LOOK_MAX, QUIET, QUIET_ORDER, PATIENCE, BEHAVIOUR_DEFAULTS, sanitizeBehaviour, SIZES, SIZE_ORDER, OPACITIES, sizePx };

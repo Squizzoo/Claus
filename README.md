@@ -34,7 +34,7 @@
 ## Why
 
 You start a long Claude chat, switch to something else and keep glancing back to see if it is done. Claus does the
-watching: a small pet on your desktop (a cat by default, or one of 16) that tells you when any Claude chat has
+watching: a small pet on your desktop (a cat by default, or one of 18) that tells you when any Claude chat has
 **finished**, has a **question** or needs your **approval**. Click it to see all your chats; click a chat to jump straight
 to it in Claude Desktop. Drag it anywhere, including to another monitor; it remembers where you left it.
 
@@ -44,7 +44,7 @@ to it in Claude Desktop. Drag it anywhere, including to another monitor; it reme
   <img src="docs/assets/chips.png" alt="Several kinds of alerts at once" width="200">
 </p>
 
-**Highlights:** 16 pets with colours, hats and mustaches · sounds, toasts, snooze and quiet hours · an impatient pet that
+**Highlights:** 18 pets with colours, hats and mustaches · sounds, toasts, snooze and quiet hours · an impatient pet that
 gets angry when you keep it waiting · search, pin and mute chats · size, opacity, snapping, multi-monitor, click-through ·
 installer with auto-update · everything stays on your computer.
 
@@ -122,26 +122,26 @@ one how long ago it finished. A token count such as `44k tok` sits at the end of
 writes; the tooltip also shows the cache reads). It is read from the chat's own transcript file, see Privacy;
 *Show tokens on each row* in the Behaviour tab turns it off. **Right-click a row** for quick actions: open in Claude (or
 bring its terminal forward), copy the session id, open the project folder, in VS Code or in a terminal (Windows
-Terminal, else PowerShell), pin and mute. The *Today* tab of the settings window sums up
+Terminal, else PowerShell), remind me later, pin and mute. The *Stats* tab of the settings window sums up
 the day: chats finished, how often and how long chats waited on you, the longest wait, and the time Claude spent
 working.
 
 ## Make it yours
 
-**Double-click the pet** to open the settings window: a gallery of all 16 pets, a big live preview of the one you
+**Double-click the pet** to open the settings window: a gallery of all 18 pets, a big live preview of the one you
 pick (with a mood switcher, so you can see it happy, worried or angry), and tiles for colour, accessory and mustache.
 Every click applies to the real pet straight away. The *Sound* tab has the sound packs (with buttons to hear each
 one), volume, quiet hours and mute; the *Notifications* tab has snooze, Windows toasts, the repeat reminder and
 auto-hide; the *Behaviour* tab has how long the pet waits before it gets angry and the
 finished-today counter and the token counts; the *Window* tab has snapping, monitors, fullscreen and click-through;
 the *System* tab has the Claude Code hooks, start with Windows, following Claude Desktop and updates;
-the *Today* tab has the day's numbers. *Size* and *Opacity* are under *Appearance*. Everything is remembered.
+the *Stats* tab has the numbers of today and the last 30 days. *Size* and *Opacity* are under *Appearance*. Everything is remembered.
 The right-click menu (on the tray icon or on the pet) is deliberately short, see below.
 
-- **Pet:** cat, dog, bunny, bird, penguin, owl, dragon, sprout, blob, ghost, robot, alien, car, sun, moon,
+- **Pet:** cat, dog, bunny, bird, penguin, owl, dragon, sprout, blob, ghost, robot, critter, alien, car, sun, moon,
   cloud or ant. Every pet has art for every mood above (sleeping, calm, working, happy, question,
   approval and angry); the speech bubble and chips are the same for all of them.
-- **Colour, accessory and mustache:** ten colours (the flushed and angry faces follow the colour you pick), a
+- **Colour, accessory and mustache:** ten colours, and gold as a reward (the flushed and angry faces follow the colour you pick), a
   bow, top hat, crown or party hat, and a classic, handlebar or curly mustache. The mustache is a separate choice,
   so it goes with any hat. (The mustache is in the settings window only.)
 - **Idle animations:** a calm pet blinks and breathes, and every so often stretches, yawns, looks around, wags its tail (or
@@ -159,6 +159,12 @@ The right-click menu (on the tray icon or on the pet) is deliberately short, see
   it hops, with a short fanfare (at most once a minute). Muted chats do not count towards it.
 - **Finished today:** the list header shows `✓ n today`, the number of chats that finished today
   (switch it off with *Show chats finished today*). Only the date and the number are saved.
+- **Rewards:** days in a row with a finished chat unlock a halo (3 days), headphones (7) and a gold colour (14). A weekend off does not break
+  the row, and what is unlocked stays unlocked.
+- **Hat of the season:** a Santa hat in December and a pumpkin from 20 to 31 October, only while the pet wears no accessory
+  (switch it off under *Accessory*).
+- **Your own sounds:** in the *Sound* tab, pick a WAV, MP3 or OGG file (up to 1 MB) for any kind of alert. Claus keeps a copy and plays at
+  most 5 seconds of it; a file it cannot play falls back to the sound pack.
 - **Sound:** four packs (Chime, Soft, Retro, Pluck) with a different tune for `!`, `?`, `✓`, the angry
   pet and the celebration; volume 25 to 100 %; *Quiet hours* (22:00-07:00, 23:00-08:00 or 18:00-09:00)
   silence the sounds only, the pet still moves and shows chips. *Mute sounds* stays the manual off switch.
@@ -234,6 +240,26 @@ All of this is in the settings window (*Notifications* tab); snooze is also in t
   (sliding in from the nearest screen edge) only while something waits. It stays while the list is open, while you
   drag it or hover it, and for 30 seconds after you show it from the tray. Its position is never changed by this.
 
+- **While you are away** (off, or after 5, 10 or 15 minutes without mouse or keyboard; a locked screen counts at once): sounds, toasts
+  and reminders are held back. When you are back you get one sound, one toast and a line in the list header such as
+  "While you were away: 1 question, 3 finished", about the chats that still need you.
+- **When several chats are working:** choose *One alert when the last chat finishes* and finished chats stay quiet while others
+  still work; about 20 seconds after the last one is done a single celebration tells you. Questions and approvals always alert at once.
+- **Remind me later:** right-click a chat that finished or waits for you and pick 15 minutes, 1 hour or 3 hours. Until then its row is
+  dimmed and says "reminds you at 14:30"; it counts for no chip, badge or angry pet. It alerts again on time, and the reminder ends early
+  when the chat runs again or you open it from the pet. Reminders do not survive a restart of Claus.
+- **Shortcut to the next chat** (Settings > Behaviour, off by default): *Ctrl+Shift+F9*, *Ctrl+Alt+F9* or *Ctrl+Shift+F12* opens the chat
+  that needs you most (approvals, then questions, then finished chats, the longest waiting first); press it again for the next one. When
+  nothing needs you it shows the pet and its list.
+
+## Stats and context
+
+- **Context per chat:** each row shows how full the chat's context is (`ctx 42%`) with a thin line that turns amber above 80 %. It is the
+  size of the latest message against the context window of its model. Settings > Behaviour lets you fix the window at 200k or 1M tokens, or
+  switch it off; a model Claus does not know shows its tokens (`ctx 62k`) without a percentage.
+- **Stats** (settings window): today's numbers, a chart of the last 30 days (chats finished, time waiting on you, time Claude worked) with a
+  table, and the same numbers per project. *Keep 30 days of numbers* switches it off and *Clear history* removes it.
+
 ## Size, position and screens
 
 All of this is in the settings window (*Appearance* and *Window* tabs); *Reset position* is in the right-click menu.
@@ -243,6 +269,8 @@ All of this is in the settings window (*Appearance* and *Window* tabs); *Reset p
 - **Opacity:** 100, 85, 70, 50 or 30 %. Only the pet is see-through; the list stays readable.
 - **Snap to:** *screen edges* pulls the pet against the nearest edge when you let go within about 40 px of it, *corners*
   always settles it in the nearest corner (both leave a 16 px margin). Switching it on pulls the pet in at once.
+- **Toss:** let go of the pet while you move it fast and it glides on in that direction, stays on the screen, and then snaps as chosen above.
+  You can catch it in mid-flight. Switch it off in the *Window* tab.
 - **Monitors:** *Follow the window I work in* moves the pet to the screen of the window that is in front (not the one the mouse
   is on), keeping its relative place: bottom right stays bottom right. It waits until that screen has been the active one for
   3 seconds, so it does not chase every click, and it does not move while you drag it or have the list or settings open.
@@ -358,11 +386,16 @@ Every release has build provenance: `gh attestation verify <file> --repo Squizzo
 - Your preferences are saved to `pet-settings.json` in the app's user-data folder:
   the session ids you pinned or muted, the project folder paths you muted or collapsed, the pet,
   colour, accessory and sound you chose, and today's date with the number of chats finished.
-  Nothing else about a chat is written to disk. The day's summary (the *Today* tab) is the date and five numbers
-  (waits, total and longest wait, work time), never a chat name.
+  The day's summary is the date and a few numbers (waits, total and longest wait, work time), never a chat name.
+  The history of the *Stats* tab keeps the same numbers per day for 30 days, in total and per project; a project is saved as its folder
+  path. The rewards are the last day with a finished chat and two counts. Nothing else about a chat is written to disk.
+- Your own sounds are copied to the `sounds` folder in the app's user-data folder; the original file name is saved to show it.
+- *Copy diagnostics* (*System* tab) puts a report on your clipboard and shows it: versions, settings, how many chats are in which state and
+  the last 50 events (kept in memory only). It holds no chat names, session ids, folders, tool names or file paths, and nothing is sent.
 - Token counts: the pet finds each chat's transcript (`~/.claude/projects/*/<session id>.jsonl`) by session id and
   reads the usage counters of its assistant messages, only the part added since the last look. A line that carries usage
-  is parsed in memory (it also holds the message text); only its message id and four numbers are kept, and the rest is
+  is parsed in memory (it also holds the message text); only its message id, four numbers and the model id of the latest one (for the
+  context percentage) are kept in memory, and the rest is
   dropped at once, never stored or logged. Nothing is read from a path a hook sent.
 - Chat names come from `~/.claude/sessions/*.json` (metadata only, never the `.key` files).
 - `CLAUDE_PET_LOG=1` writes event names and 8-character session ids to `pet-events.log`.

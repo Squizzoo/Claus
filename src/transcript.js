@@ -103,6 +103,7 @@ function createTranscriptReader({ dir = DIR, now = Date.now } = {}) {
     refresh,
     /** The Desktop ids of the chats this chat started (a Set, empty when none). */
     children: (sessionId) => (files.has(sessionId) ? files.get(sessionId).children.ids() : new Set()),
+    context: (sessionId) => (files.has(sessionId) ? files.get(sessionId).usage.context() : null),
     totals: (sessionId) => (files.has(sessionId) ? files.get(sessionId).usage.totals() : null),
     /** Forgets chats that no longer exist. */
     keepOnly(ids) {

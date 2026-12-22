@@ -7,8 +7,10 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   // Keep in step with PRIORITY in src/state.js (test/view.test.js checks this).
   const PRIORITY = { idle: 0, working: 1, done: 2, question: 3, approval: 4 };
+  // A chat you put aside ("remind me later") ranks with the quiet ones until its time comes.
+  const rank = (r) => (r.remindAt ? 0 : PRIORITY[r.state]);
   const PINNED_KEY = '*pinned'; // cannot be a path, so it never collides with a project key
-  const SIZES = { rowComfortable: 54, rowNested: 46, rowCompact: 34, group: 30, header: 40, search: 44, options: 64, footer: 40, pad: 8 };
+  const SIZES = { rowComfortable: 54, rowNested: 46, rowCompact: 34, group: 30, header: 40, search: 44, options: 64, footer: 40, note: 30, pad: 8 };
   // options is two rows of pills at the 300 px panel width (wraps), not one.
 
   /** A length of time for a row: `42s`, `4m 12s`, `1h 05m`. */
@@ -44,12 +46,12 @@
 
   function compare(sort) {
     if (sort === 'recent') return (a, b) => b.since - a.since;
-    return (a, b) => PRIORITY[b.state] - PRIORITY[a.state] || b.since - a.since;
+    return (a, b) => rank(b) - rank(a) || b.since - a.since;
   }
 
   function topOf(rows) {
     // Muted chats do not count towards a group's colour, unless nothing else is left.
-    const loud = rows.filter((r) => !r.muted);
+    const loud = rows.filter((r) => !r.muted && !r.remindAt);
     const pool = loud.length ? loud : rows;
     let state = 'idle';
     for (const r of pool) if (PRIORITY[r.state] > PRIORITY[state]) state = r.state;
@@ -97,7 +99,7 @@
       state: topOf(rows),
       late: rows.some((r) => r.overdue && !r.muted),
       newest: Math.max(...rows.map((r) => r.since)),
-      urgent: Math.max(...rows.map((r) => (r.muted ? 0 : PRIORITY[r.state]))),
+      urgent: Math.max(...rows.map((r) => (r.muted ? 0 : rank(r)))),
       ...extra,
     };
   }
@@ -167,12 +169,12 @@
    * Window height the panel wants. Pass the view built WITHOUT a query so the window does not
    * jump while typing. `footer` and `options` say whether those bars are showing.
    */
-  function wantedHeight(view, { density, footer, options }, max) {
+  function wantedHeight(view, { density, footer, options, note }, max) {
     const rowH = density === 'compact' ? SIZES.rowCompact : SIZES.rowComfortable;
     const shownRows = view.items.filter((i) => i.type === 'row').length; // collapsed groups hide theirs
     const nestedRows = density === 'compact' ? 0 : view.items.filter((i) => i.type === 'row' && i.depth > 0).length; // a started chat is a little shorter
     const body = view.items.length === 0 ? SIZES.rowComfortable : shownRows * rowH - nestedRows * (rowH - SIZES.rowNested) + view.groups * SIZES.group;
-    const h = SIZES.header + SIZES.search + (options ? SIZES.options : 0) + body + (footer ? SIZES.footer : 0) + SIZES.pad;
+    const h = SIZES.header + SIZES.search + (options ? SIZES.options : 0) + (note ? SIZES.note : 0) + body + (footer ? SIZES.footer : 0) + SIZES.pad;
     return Math.min(h, max);
   }
 

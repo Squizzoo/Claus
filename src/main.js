@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage, clipboard, dialog, net, powerMonitor } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage, clipboard, dialog, net, powerMonitor, globalShortcut } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -28,7 +28,15 @@ const { createClaudeWatcher } = require('./claude-running');
 const { createCtrlWatcher } = require('./ctrl-watch');
 const wslLib = require('./wsl');
 const { createChatWatcher } = require('./chat-watch');
-const { showToast } = require('./toast');
+const { showToast, showNotice } = require('./toast');
+const hotkeyLib = require('./hotkey');
+const contextLib = require('./context');
+const diagnosticsLib = require('./diagnostics');
+const rewardsLib = require('./rewards');
+const customSounds = require('./custom-sounds');
+const historyLib = require('./history');
+const { createAway } = require('./away');
+const { createAllDone } = require('./all-done');
 const { createTranscriptReader } = require('./transcript');
 const { rowMenuTemplate, vscodeUrl, terminalCommand } = require('./row-menu');
 const { trayMenuTemplate } = require('./tray-menu');
@@ -96,6 +104,10 @@ function loadSettings() {
   jumpHealth = settings.jumpHealth;
   settings.streak = celebrateLib.sanitizeStreak(settings.streak);
   settings.daily = dailyLib.sanitize(settings.daily);
+  settings.history = Array.isArray(settings.history) ? historyLib.prune(historyLib.sanitize(settings.history), new Date()) : historyLib.seed(settings.streak, settings.daily); // first run after an update
+  settings.rewards = rewardsLib.sanitize(settings.rewards);
+  settings.look = rewardsLib.enforce(settings.look, settings.rewards, lookLib.DEFAULTS);
+  settings.sounds = customSounds.sanitize(settings.sounds);
   Object.assign(settings, lookLib.sanitizeBehaviour(settings, lookLib.BEHAVIOUR_DEFAULTS));
   applyPrefs();
 }
@@ -237,7 +249,7 @@ function createWindow() {
   win = makeWindow('pet', petBounds());
   win.once('ready-to-show', () => win.showInactive());
   // The renderer starts with the default cat; send the saved look as soon as the page is there.
-  win.webContents.once('did-finish-load', () => push());
+  win.webContents.once('did-finish-load', () => { sendCustomSounds(); push(); });
   panelWin = makeWindow('panel', { x: petPos.x, y: petPos.y, width: PANEL_W, height: 100 });
   // The list closes when focus goes somewhere else. Clicking the pet moves focus between our own
   // two windows, so wait a moment and look: the pet's own click (toggle-panel) decides in that case.
@@ -266,22 +278,102 @@ const todaySummary = () => dailyLib.summary(settings.daily, celebrateLib.finishe
 /** A length for the tray: `6m`, `1h 05m`. */
 const clockLength = (ms) => (ms < 60_000 ? PetView.formatDuration(ms) :PetView.formatDuration(Math.floor(ms / 60_000) * 60_000).replace(/ \d\d?s$/, ''));
 /** Counts the chats that just finished (the day counter) and says how many finished together, if that is a celebration. */
+function keep(event, date) {
+  if (settings.look.history) settings.history = historyLib.add(settings.history, event, date);
+}
 function collectFinished() {
   let together = 0;
   const finished = store.takeFinished();
+  const best = settings.rewards.best;
   for (const e of finished) {
+    settings.rewards = rewardsLib.bump(settings.rewards, new Date(e.at));
     settings.streak = celebrateLib.bumpStreak(settings.streak, new Date(e.at));
+    keep({ project: e.project, finished: 1 }, new Date(e.at));
     if (!e.muted) together = Math.max(together, celebrator.record(e.at));
   }
+  const won = rewardsLib.REWARDS.find((w) => w.days > best && w.days <= settings.rewards.best);
+  if (won && !SHOT_RUN) {
+    debugLog(`reward: ${won.id}`);
+    setTimeout(() => { // after the chime of the chat that earned it
+      if (!away.isAway()) announce({ title: `${won.label} unlocked`, body: `${won.days} days in a row with a finished chat. Find it in Settings, Appearance.`, states: ['done'], party: 5 });
+    }, 5000);
+  }
   const times = store.takeTimes();
-  for (const ms of times.waits) settings.daily = dailyLib.recordWait(settings.daily, ms, new Date());
-  for (const ms of times.work) settings.daily = dailyLib.recordWork(settings.daily, ms, new Date());
+  for (const { ms, project } of times.waits) {
+    settings.daily = dailyLib.recordWait(settings.daily, ms, new Date());
+    keep({ project, waitMs: ms }, new Date());
+  }
+  for (const { ms, project } of times.work) {
+    settings.daily = dailyLib.recordWork(settings.daily, ms, new Date());
+    keep({ project, workMs: ms }, new Date());
+  }
   if (finished.length || times.waits.length || times.work.length) {
     saveSettings();
     rebuildTray(); // the tray shows today's numbers
   }
   return together;
 }
+// ---------- away: nobody is at the computer ----------
+const away = createAway();
+let screenLocked = false;
+/** Seconds without mouse or keyboard. A test instance (its own port) may read them from a file, so "away" can be tested without waiting. */
+function idleSeconds() {
+  if (process.env.CLAUDE_PET_PORT && process.env.CLAUDE_PET_IDLE_FILE) {
+    try {
+      return Number(fs.readFileSync(process.env.CLAUDE_PET_IDLE_FILE, 'utf8')) || 0;
+    } catch {
+      return 0;
+    }
+  }
+  return powerMonitor.getSystemIdleTime();
+}
+function pollAway() {
+  const change = away.update({ limitMin: settings.notify.awayMin, idleSec: settings.notify.awayMin ? idleSeconds() : 0, locked: screenLocked });
+  if (!change) return;
+  debugLog(`away: ${change}`);
+  if (change === 'back') {
+    const back = away.takeReturn(store.snapshot().sessions);
+    store.restartReminders(); // the summary is the one sound: the reminders count again from now
+    if (back) announce({ title: 'Welcome back', body: back.text, states: back.states, toastAnyway: true });
+  }
+  push();
+}
+/**
+ * One sound and one toast about several chats. `party` plays the celebration instead of the alert sound. A snooze silences it like any alert.
+ * The toast follows the toast setting; with `toastAnyway` it also comes while the pet is in view (you are only just back and may not look at it).
+ */
+function announce({ title, body, states, party, toastAnyway = false }) {
+  if (snoozed() || !win || win.isDestroyed()) return;
+  const sound = currentSound();
+  if (party) celebrate(party);
+  else if (sound) win.webContents.send('alert', { states, sound });
+  const where = toastPlace(petShown && win.isVisible());
+  if (toastAnyway) where.petVisible = false;
+  if (!TOAST_ALLOWED || !states.some((state) => notifyLib.shouldToast({ ...where, state }))) return;
+  try {
+    showNotice({ title, body, stay: !party }, () => {
+      showPet(true, 30_000);
+      setPanel(120); // the list window then asks for its real height
+    }, () => debugLog(`toast shown: ${title}`));
+  } catch (err) {
+    debugLog(`toast failed: ${err.message}`);
+  }
+}
+
+// ---------- one alert when the last chat finishes ----------
+const allDone = createAllDone();
+const allDoneOn = () => settings.notify.allDone === 'last';
+function pollAllDone() {
+  const say = allDone.tick({ now: Date.now(), ...store.activityCounts(), enabled: allDoneOn(), isDone: (id) => {
+    const info = store.infoOf(id);
+    return Boolean(info) && info.state === 'done' && !info.remindAt;
+  } });
+  if (!say) return;
+  debugLog(`all done: ${say.all ? `${say.count} chats` : 'only one'}`);
+  if (away.isAway() || !say.all) dispatchAlerts(say.ids.map((id) => ({ id, state: 'done' })), 0, petShown && win.isVisible());
+  else announce({ title: 'All chats are finished', body: `${say.count} chats finished, nothing is running`, states: ['done'], party: say.count });
+}
+
 function celebrate(count) {
   if (win && !win.isDestroyed()) win.webContents.send('celebrate', { count, sound: currentSound() });
 }
@@ -304,14 +396,18 @@ function push(opts = {}) {
   store.takeActivity(); // this push shows it
   const together = collectFinished();
   const base = store.snapshot();
+  for (const s of base.sessions) s.context = contextLib.gauge(s.context, settings.look.context); // what the row shows; the model id stays here
+  const look = lookLib.effectiveLook(base.sessions, settings.look, settings.projectLooks); // a chat that needs you can bring its project's own pet
+  const hat = SHOT_RUN ? '' : lookLib.seasonalAccessory(look, new Date());
   const snap = {
     ...base,
     muted: settings.muted,
     prefs: settings.prefs,
-    look: lookLib.effectiveLook(base.sessions, settings.look, settings.projectLooks), // a chat that needs you can bring its project's own pet
+    look: hat ? { ...look, accessory: hat } : look,
     finishedToday: celebrateLib.finishedToday(settings.streak, new Date()),
     daily: todaySummary(),
     snoozeUntil: snoozed() ? settings.notify.snoozeUntil : 0,
+    awayNote: away.note(base.sessions), // what happened while you were away, until the list was looked at
     idleActions: !SHOT_RUN, // screenshots must not catch the pet half-way through a random yawn
     layout,
     petSize: PET,
@@ -319,8 +415,10 @@ function push(opts = {}) {
   win.webContents.send('state', { ...snap, expanded: false, paintId: opts.petPaintId });
   if (panelWin && !panelWin.isDestroyed()) panelWin.webContents.send('state', { ...snap, expanded: panelH > 0, paintId: opts.paintId });
   sendSettings();
-  dispatchNew(store.takeAlerts(), together, petShown && win.isVisible()); // before updateAutoHide below may show the pet
-  if (together && !SHOT_RUN) celebrate(together); // shot runs trigger it themselves, so it does not land in other pictures
+  // nobody there to see it, or finished chats are kept for one alert at the end (that one brings the party): no celebration now
+  const party = away.isAway() || allDoneOn() ? 0 : together;
+  dispatchNew(store.takeAlerts(), party, petShown && win.isVisible()); // before updateAutoHide below may show the pet
+  if (party && !SHOT_RUN) celebrate(party); // shot runs trigger it themselves, so it does not land in other pictures
   updateAutoHide(snap);
 }
 
@@ -342,6 +440,7 @@ function refreshTokens(only) {
     for (const id of ids) {
       if (await transcripts.refresh(id)) {
         changed = store.setUsage(id, transcripts.totals(id)) || changed;
+        changed = store.setContext(id, transcripts.context(id)) || changed;
         changed = store.setChildren(id, transcripts.children(id)) || changed; // which chats this one started, for the nested rows and the alert filter
       }
     }
@@ -358,14 +457,19 @@ const TRANSCRIPT_WAIT_MS = 1000; // how long a "done" alert waits for its chat's
  */
 function dispatchNew(alerts, together, petWasVisible) {
   if (!alerts.length) return;
-  const fresh = [...new Set(alerts.filter((a) => (a.state === 'done' || a.turnEnd) && !a.reminder && !a.id.startsWith('chat_')).map((a) => a.id))];
-  if (!fresh.length || SHOT_RUN) return dispatchAlerts(filterNestedAlerts(alerts), together, petWasVisible);
+  const fresh = [...new Set(alerts.filter((a) => (a.state === 'done' || a.turnEnd) && !a.reminder && !a.later && !a.id.startsWith('chat_')).map((a) => a.id))];
+  const counts = store.activityCounts(); // who works at this moment: after the wait below another chat may have finished or started
+  const go = () => {
+    const kept = filterNestedAlerts(alerts);
+    dispatchAlerts(allDoneOn() && !away.isAway() ? allDone.filter(kept, counts) : kept, together, petWasVisible);
+  };
+  if (!fresh.length || SHOT_RUN) return go();
   let timer;
   const timeout = new Promise((resolve) => { timer = setTimeout(resolve, TRANSCRIPT_WAIT_MS); });
   Promise.race([refreshTokens(fresh), timeout])
     .then(() => {
       clearTimeout(timer);
-      dispatchAlerts(filterNestedAlerts(alerts), together, petWasVisible);
+      go();
     })
     .catch((err) => debugLog(`deliver failed: ${err.message}`));
 }
@@ -373,6 +477,7 @@ function dispatchNew(alerts, together, petWasVisible) {
 function filterNestedAlerts(alerts) {
   return alerts.filter((a) => {
     // a turn that ended with a question is the parent's reply like a done (often just an offer), so the same setting decides
+    if (a.later) return true; // you asked for this one
     const keep = notifyLib.nestedAlertDecision({ mode: settings.notify.nested, state: a.turnEnd ? 'done' : a.state, ctx: store.nestedContext(a.id) });
     if (!keep) debugLog(`alert held back (nested, ${settings.notify.nested}) ${a.id.slice(0, 8)}`);
     return keep;
@@ -381,6 +486,17 @@ function filterNestedAlerts(alerts) {
 const FOCUS_RACE_MS = 300; // how long an alert waits to learn which chat you are looking at
 const TOAST_ALLOWED = !SHOT_RUN && (PORT === DEFAULT_PORT || process.env.CLAUDE_PET_TOAST === '1'); // test instances must not fill the Action Center
 
+/** What `shouldToast` wants to know about this moment (all but the state of the chat). */
+function toastPlace(petVisible) {
+  const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  return {
+    mode: settings.notify.toast,
+    snoozed: snoozed(),
+    petVisible,
+    cursorOnPetDisplay: cursorDisplay.id === displayFor(petPos.x, petPos.y, PET, PET).id,
+    kinds: settings.notify.toastKinds,
+  };
+}
 /** Sound, toast and peek for alerts that passed snooze and focus. */
 function deliver(alerts, together, petWasVisible) {
   if (!alerts.length || !win || win.isDestroyed()) return;
@@ -391,14 +507,7 @@ function deliver(alerts, together, petWasVisible) {
   for (const a of alerts) if (a.reminder) debugLog(`reminder ${a.id.slice(0, 8)} ${a.state}`);
   const fresh = alerts.filter((a) => !a.reminder && a.state !== 'overdue');
   if (!fresh.length || !TOAST_ALLOWED) return;
-  const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  const where = {
-    mode: settings.notify.toast,
-    snoozed: snoozed(),
-    petVisible: petWasVisible,
-    cursorOnPetDisplay: cursorDisplay.id === displayFor(petPos.x, petPos.y, PET, PET).id,
-    kinds: settings.notify.toastKinds,
-  };
+  const where = toastPlace(petWasVisible);
   const rows = store.snapshot().sessions;
   for (const a of fresh) {
     if (!notifyLib.shouldToast({ ...where, state: a.state })) continue;
@@ -431,11 +540,16 @@ function openFromToast(id) {
 /** Applies snooze, then focus awareness, then delivers. Never blocks push(). */
 function dispatchAlerts(alerts, together, petWasVisible) {
   if (!alerts.length) return;
+  if (away.isAway()) {
+    debugLog(`kept while away ${alerts.length}`);
+    away.hold(alerts.map((a) => a.id));
+    return;
+  }
   if (snoozed()) {
     debugLog(`suppressed snoozed ${alerts.length}`);
     return;
   }
-  if (!alerts.some((a) => store.hostIdOf(a.id))) return deliver(alerts, together, petWasVisible);
+  if (!alerts.some((a) => !a.later && store.hostIdOf(a.id))) return deliver(alerts, together, petWasVisible);
   // The chat open in front is only known after asking the helper; an answer that is late or missing means notify as usual.
   let timer;
   const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), FOCUS_RACE_MS); });
@@ -443,7 +557,8 @@ function dispatchAlerts(alerts, together, petWasVisible) {
     .catch(() => null)
     .then((openHostId) => {
       clearTimeout(timer);
-      const kept = notifyLib.filterFocused(alerts, (id) => store.hostIdOf(id), openHostId);
+      const looking = notifyLib.filterFocused(alerts, (id) => store.hostIdOf(id), openHostId);
+      const kept = alerts.filter((a) => a.later || looking.includes(a)); // a reminder you asked for comes even when the chat is in front
       for (const a of alerts) if (!kept.includes(a)) debugLog(`suppressed focused ${a.id.slice(0, 8)} ${a.state}`);
       deliver(kept, together, petWasVisible);
     })
@@ -462,12 +577,12 @@ const stopSlide = () => {
   clearInterval(slideTimer);
   slideTimer = null;
 };
-function slide(from, to, done) {
+function slide(from, to, done, ms = notifyLib.SLIDE_MS) {
   stopSlide();
   const t0 = Date.now();
   slideTimer = setInterval(() => {
     if (!win || win.isDestroyed()) return stopSlide();
-    const t = (Date.now() - t0) / notifyLib.SLIDE_MS;
+    const t = (Date.now() - t0) / ms;
     const p = notifyLib.slideAt(from, to, t);
     win.setBounds({ x: p.x, y: p.y, width: PET, height: PET }); // same size every tick
     if (t >= 1) {
@@ -905,6 +1020,7 @@ function updateSystem(patch) {
   const before = settings.system;
   settings.system = systemLib.merge(settings.system, patch);
   if (settings.system.wsl !== before.wsl) pollWsl();
+  if (settings.system.hotkey !== before.hotkey) applyHotkey();
   if (settings.system.login !== before.login && caps().login) {
     try {
       app.setLoginItemSettings({ openAtLogin: settings.system.login });
@@ -967,7 +1083,8 @@ async function pollChats() {
       lastChatLog = log;
       debugLog(`chat tab: ${log}`); // counts only, never ids or text
     }
-    if (store.applyChats(chats)) push();
+    // nobody there: a window in front is not being looked at
+    if (store.applyChats(away.isAway() ? chats.map((c) => ({ ...c, foreground: false })) : chats)) push();
   } finally {
     pollingChats = false;
   }
@@ -1047,6 +1164,9 @@ function systemSnapshot() {
     login = loginCache.value;
   }
   return {
+    hotkey: settings.system.hotkey,
+    hotkeys: hotkeyLib.HOTKEYS,
+    hotkeyFailed,
     followClaude: settings.system.followClaude,
     watchChat: settings.system.watchChat,
     wsl: { enabled: settings.system.wsl, running: wslState.running, hooks: wslState.hooks },
@@ -1071,10 +1191,14 @@ function settingsSnapshot() {
     muted: settings.muted,
     impatientMin: settings.impatientMin,
     finishedToday: celebrateLib.finishedToday(settings.streak, new Date()),
+    history: historyLib.report(settings.history, new Date()),
+    contextModes: contextLib.MODES,
+    rewards: rewardsLib.describe(settings.rewards, new Date()),
+    sounds: { files: Object.fromEntries(Object.entries(settings.sounds).map(([k, s]) => [k, s.name || `${k}.${s.ext}`])), failed: badSounds, note: soundNote },
     daily: todaySummary(),
     quietNow: lookLib.isQuiet(new Date(), settings.look.quiet),
     notify: { ...settings.notify, snoozeUntil: snoozed() ? settings.notify.snoozeUntil : 0 },
-    notifyChoices: { toast: notifyLib.TOAST, kinds: notifyLib.KINDS, remind: notifyLib.REMIND, autoHide: notifyLib.AUTO_HIDE, snooze: notifyLib.SNOOZE, nested: notifyLib.NESTED },
+    notifyChoices: { toast: notifyLib.TOAST, kinds: notifyLib.KINDS, remind: notifyLib.REMIND, autoHide: notifyLib.AUTO_HIDE, snooze: notifyLib.SNOOZE, nested: notifyLib.NESTED, away: notifyLib.AWAY, allDone: notifyLib.ALL_DONE },
     quiet: lookLib.QUIET_ORDER.map((id) => ({ id, label: lookLib.QUIET[id].label })),
     patience: lookLib.PATIENCE,
     sizes: lookLib.SIZE_ORDER.map((id) => ({ id, label: lookLib.SIZES[id].label, px: lookLib.SIZES[id].px })),
@@ -1153,6 +1277,7 @@ function setPanel(extra) {
   panelH = next;
   if (!panelWin || panelWin.isDestroyed()) return;
   if (next === 0) {
+    away.clearNote(); // the list was open: its "while you were away" line has been read
     push();
     panelWin.hide(); // the pet is never touched
   } else if (opening) {
@@ -1185,7 +1310,16 @@ ipcMain.on('open-settings', () => {
   openSettings();
 });
 
+ipcMain.on('clear-history', () => { // the page asks twice before it sends this
+  settings.history = [];
+  saveSettings();
+  sendSettings();
+});
 ipcMain.on('drag-start', () => {
+  if (slideTimer) { // caught in mid-flight: go on from where it really is, not from where it was heading
+    const b = win.getBounds();
+    petPos = { x: b.x, y: b.y };
+  }
   stopSlide();
   if (!petShown) {
     petShown = true; // grabbed while sliding out: it stays
@@ -1193,27 +1327,68 @@ ipcMain.on('drag-start', () => {
     win.setOpacity(petOpacity());
   }
   const c = screen.getCursorScreenPoint();
-  drag = { cx: c.x, cy: c.y, px: petPos.x, py: petPos.y };
+  drag = { cx: c.x, cy: c.y, px: petPos.x, py: petPos.y, path: placeLib.addSample([], { x: c.x, y: c.y, t: Date.now() }) };
   if (panelH > 0) setPanel(0);
 });
 ipcMain.on('drag-move', () => {
   if (!drag) return;
   const c = screen.getCursorScreenPoint();
+  drag.path = placeLib.addSample(drag.path, { x: c.x, y: c.y, t: Date.now() });
   petPos = { x: Math.round(drag.px + c.x - drag.cx), y: Math.round(drag.py + c.y - drag.cy) };
   // Same size every tick: avoids the window growing when crossing monitors with different scaling.
   win.setBounds(petBounds());
 });
 ipcMain.on('drag-end', () => {
   if (!drag) return;
+  const c = screen.getCursorScreenPoint();
+  const flick = settings.place.toss ? placeLib.tossVector(placeLib.addSample(drag.path, { x: c.x, y: c.y, t: Date.now() })) : null;
   drag = null;
-  petPos = clampToDisplays(petPos.x, petPos.y);
-  petPos = placeLib.snapPosition(petPos, displayFor(petPos.x, petPos.y, PET, PET).workArea, PET, settings.place.snap, MARGIN);
+  const from = { x: petPos.x, y: petPos.y };
+  let area;
+  if (flick) {
+    const to = placeLib.tossTarget(from, flick, screen.getAllDisplays().map((d) => d.workArea), displayFor(from.x, from.y, PET, PET).workArea, PET);
+    petPos = to.pos;
+    area = to.area;
+    debugLog('tossed');
+  } else {
+    petPos = clampToDisplays(petPos.x, petPos.y);
+    area = displayFor(petPos.x, petPos.y, PET, PET).workArea;
+  }
+  petPos = placeLib.snapPosition(petPos, area, PET, settings.place.snap, MARGIN);
   settings.x = petPos.x;
   settings.y = petPos.y;
   saveSettings();
-  applyBounds();
+  if (flick) slide(from, { x: petPos.x, y: petPos.y }, () => applyBounds(), placeLib.TOSS_MS);
+  else applyBounds();
   push();
 });
+
+// ---------- global shortcut: the next chat that needs you ----------
+const hotkeyRound = hotkeyLib.createRound();
+let hotkeyFailed = false; // another program owns the chosen shortcut
+function applyHotkey() {
+  if (SHOT_RUN) return;
+  globalShortcut.unregisterAll();
+  hotkeyFailed = false;
+  if (settings.system.hotkey === 'off') return;
+  try {
+    hotkeyFailed = !globalShortcut.register(settings.system.hotkey, onHotkey);
+  } catch {
+    hotkeyFailed = true;
+  }
+  debugLog(`shortcut ${hotkeyFailed ? 'refused' : 'registered'}`);
+}
+function onHotkey() {
+  const id = hotkeyRound.next(store.snapshot().sessions, Date.now());
+  debugLog(`shortcut pressed: ${id ? id.slice(0, 8) : 'nothing waits'}`);
+  if (id) {
+    jumpTo(id);
+    return;
+  }
+  if (panelH > 0) return setPanel(0); // pressed again: the list goes away
+  askForPet();
+  setPanel(120); // the list window then asks for its real height
+}
 
 /** Opens a chat in Claude Desktop and raises the window above whatever covers it. */
 async function jumpTo(id) {
@@ -1388,6 +1563,7 @@ ipcMain.on('row-menu', (_e, id) => {
     const entry = { ...item, click: () => {
       debugLog(`row-menu ${item.id.startsWith('ppet:') ? 'ppet' : item.id} ${id.slice(0, 8)}`);
       if (item.id.startsWith('ppet:')) setProjectPet(info, item.id.slice(5));
+      else if (item.id.startsWith('later:')) { if (store.defer(id, Number(item.id.slice(6)))) push(); }
       else rowActions[item.id](id, info);
     } };
     delete entry.id;
@@ -1431,6 +1607,7 @@ ipcMain.on('set-prefs', (_e, patch) => updatePrefs(patch));
 function updateLook(patch) {
   const before = settings.look;
   settings.look = lookLib.merge(settings.look, patch);
+  if (!SHOT_RUN) settings.look = rewardsLib.enforce(settings.look, settings.rewards, before);
   if (settings.look.size !== before.size) resizePet(lookLib.sizePx(before.size));
   if (settings.look.opacity !== before.opacity && win && !win.isDestroyed() && petShown) win.setOpacity(petOpacity());
   saveSettings();
@@ -1467,22 +1644,99 @@ function applyBehaviour(patch) {
  * stays silent in quiet hours; the settings window asks for a specific pack and kind and, as an explicit click, plays in quiet hours too.
  */
 const PREVIEW_KINDS = ['done', 'question', 'approval'];
+// ---------- diagnostics ----------
+const recent = diagnosticsLib.createEvents(); // the last hooks and registry changes, in memory only
+/** The text of "Copy diagnostics" (it also goes back to the page, which shows it). */
+function diagnosticsText() {
+  const h = hooksStatus();
+  return diagnosticsLib.report({
+    version: app.getVersion(),
+    packaged: app.isPackaged,
+    portable: IS_PORTABLE,
+    electron: process.versions.electron,
+    windows: process.getSystemVersion(),
+    displays: screen.getAllDisplays().length,
+    claude: jumpHealth.version,
+    jump: { status: jumpHealthLib.status(jumpHealth), failures: jumpHealth.failures },
+    hooks: { exists: h.exists, installed: h.installed, total: Object.keys(hooksLib.EVENTS).length },
+    sessions: store.snapshot().sessions,
+    notify: settings.notify,
+    system: settings.system,
+    place: settings.place,
+    events: recent.list(),
+  });
+}
+ipcMain.handle('copy-diagnostics', () => {
+  const text = diagnosticsText();
+  if (!process.env.CLAUDE_PET_PORT) clipboard.writeText(text); // a test instance leaves your clipboard alone
+  return text;
+});
+
+// ---------- your own sounds ----------
+const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
+let soundNote = ''; // why the last choice did not work
+let badSounds = []; // kinds whose file the page could not decode
+/** Gives the pet page the bytes of every chosen file; it keeps them decoded. */
+function sendCustomSounds() {
+  if (SHOT_RUN || !win || win.isDestroyed()) return;
+  badSounds = [];
+  win.webContents.send('custom-sounds', Object.fromEntries(PetSounds.KINDS.map((k) => [k, customSounds.read(soundsDir(), k, settings.sounds)]).filter(([, b]) => b)));
+}
+async function chooseSound(kind) {
+  if (!PetSounds.KINDS.includes(kind) || SHOT_RUN) return;
+  let file = process.env.CLAUDE_PET_PORT ? process.env.CLAUDE_PET_SOUND_FILE : ''; // a test instance cannot click a native dialog
+  if (!file) {
+    const parent = settingsWin && !settingsWin.isDestroyed() ? settingsWin : undefined;
+    const r = await dialog.showOpenDialog(parent, { title: 'Choose a sound', properties: ['openFile'], filters: [{ name: 'Sounds', extensions: customSounds.EXTENSIONS }] });
+    if (r.canceled || !r.filePaths[0]) return;
+    file = r.filePaths[0];
+  }
+  const done = customSounds.install(soundsDir(), kind, file);
+  soundNote = done.error || '';
+  if (!done.error) {
+    settings.sounds = { ...settings.sounds, [kind]: done };
+    saveSettings();
+    sendCustomSounds();
+  }
+  sendSettings();
+}
+ipcMain.on('choose-sound', (_e, kind) => chooseSound(kind).catch((err) => debugLog(`choose sound failed: ${err.message}`)));
+ipcMain.on('remove-sound', (_e, kind) => {
+  if (!settings.sounds[kind]) return;
+  const { [kind]: _gone, ...rest } = settings.sounds;
+  settings.sounds = rest;
+  soundNote = '';
+  try {
+    customSounds.remove(soundsDir(), kind);
+  } catch {
+    /* the copy stays behind; it is not used any more */
+  }
+  saveSettings();
+  sendCustomSounds();
+  sendSettings();
+});
+ipcMain.on('custom-sound-state', (_e, s) => {
+  badSounds = s && Array.isArray(s.failed) ? s.failed.filter((k) => PetSounds.KINDS.includes(k)) : [];
+  sendSettings();
+});
+
 function previewSound(req) {
   if (settings.muted || !win || win.isDestroyed()) return;
   let sound = currentSound();
   let kind = 'done';
   if (req && typeof req === 'object') {
     const l = lookLib.merge(settings.look, { pack: req.pack, volume: req.volume });
-    sound = { pack: l.pack, volume: l.volume };
+    sound = { pack: l.pack, volume: l.volume, packOnly: req.custom !== true }; // the pack buttons play the pack, also when you chose a file of your own
     if (PREVIEW_KINDS.includes(req.kind)) kind = req.kind;
+    if (req.custom === true && PetSounds.KINDS.includes(req.kind)) sound.kind = req.kind; // also 'celebrate', which is no alert state
   }
   if (sound) win.webContents.send('alert', { states: [kind], sound });
 }
 ipcMain.on('set-look', (_e, patch) => updateLook(patch));
 ipcMain.on('set-behaviour', (_e, patch) => applyBehaviour(patch));
 ipcMain.on('set-notify', (_e, patch) => {
-  const { toast, toastKinds, remindMin, autoHide, nested } = patch && typeof patch === 'object' ? patch : {};
-  updateNotify({ toast, toastKinds, remindMin, autoHide, nested }); // the snooze has its own message: only its presets are accepted
+  const { toast, toastKinds, remindMin, autoHide, nested, awayMin, allDone: last } = patch && typeof patch === 'object' ? patch : {};
+  updateNotify({ toast, toastKinds, remindMin, autoHide, nested, awayMin, allDone: last }); // the snooze has its own message: only its presets are accepted
 });
 /** Placement settings (snap, above fullscreen, monitors, click-through): validated, applied, saved. */
 function updatePlace(patch) {
@@ -1506,8 +1760,8 @@ function updatePlace(patch) {
 }
 ipcMain.on('set-place', (_e, patch) => updatePlace(patch));
 ipcMain.on('set-system', (_e, patch) => {
-  const { login, followClaude, watchChat, wsl, updateCheck } = patch && typeof patch === 'object' ? patch : {};
-  updateSystem({ login, followClaude, watchChat, wsl, updateCheck }); // setupAsked is the app's own business
+  const { login, followClaude, watchChat, wsl, updateCheck, hotkey } = patch && typeof patch === 'object' ? patch : {};
+  updateSystem({ login, followClaude, watchChat, wsl, updateCheck, hotkey }); // setupAsked is the app's own business
 });
 ipcMain.on('hooks-action', (_e, action) => {
   if (action === 'install' || action === 'uninstall') changeHooks(action, settingsWin);
@@ -1595,7 +1849,10 @@ app.whenReady().then(async () => {
     port: PORT,
     onHook: (p) => {
       if (process.env.CLAUDE_PET_LOG) logEvent(p);
-      if (store.applyHook(p)) push();
+      const changed = store.applyHook(p);
+      const known = store.sessions.get(p.session_id);
+      recent.hook(p, known ? known.state : '', Date.now());
+      if (changed) push();
       else if (store.takeActivity()) pushActivity();
       if (p.hook_event_name === 'Stop' && store.sessions.has(p.session_id)) refreshTokens([p.session_id]); // a finished turn is when the total is worth knowing
     },
@@ -1609,7 +1866,9 @@ app.whenReady().then(async () => {
   }
 
   const poll = () => {
-    if (store.syncRegistry([...liveRegistry(), ...wslState.entries])) push();
+    const entries = [...liveRegistry(), ...wslState.entries];
+    recent.registry(entries, Date.now());
+    if (store.syncRegistry(entries)) push();
     else if (store.takeActivity()) pushActivity();
   };
   repoll = poll;
@@ -1617,10 +1876,15 @@ app.whenReady().then(async () => {
   setInterval(poll, 2000);
   setInterval(() => {
     const overdue = store.tickOverdue(); // the pet turns angry when you keep it waiting
-    const reminded = !snoozed() && store.tickReminders(settings.notify.remindMin * 60_000); // and chimes again every few minutes
-    if (overdue || reminded) push();
+    const reminded = !snoozed() && !away.isAway() && store.tickReminders(settings.notify.remindMin * 60_000); // and chimes again every few minutes
+    const later = store.tickLater({ hold: snoozed() }); // chats you put aside whose time has come
+    if (overdue || reminded || later) push();
   }, 5000);
   if (!SHOT_RUN) {
+    powerMonitor.on('lock-screen', () => { screenLocked = true; pollAway(); });
+    powerMonitor.on('unlock-screen', () => { screenLocked = false; pollAway(); });
+    setInterval(pollAway, 1000);
+    setInterval(pollAllDone, 1000);
     refreshTokens();
     setInterval(() => refreshTokens(), 10_000); // chats that are still running move their total between hooks
   }
@@ -1648,6 +1912,7 @@ app.whenReady().then(async () => {
     setTimeout(() => readClaudeVersion().catch(() => {}), 5000);
     setInterval(() => readClaudeVersion().catch(() => {}), 5 * 60_000);
   }
+  applyHotkey();
   armSnooze(); // a snooze that survived a restart still has to end
   // the "finished today" number starts again at midnight even when nothing else happens
   let shownDay = celebrateLib.dayKey(new Date());
@@ -1655,6 +1920,8 @@ app.whenReady().then(async () => {
     const day = celebrateLib.dayKey(new Date());
     if (day !== shownDay) {
       shownDay = day;
+      settings.history = historyLib.prune(settings.history, new Date()); // also when no new numbers are kept
+      saveSettings();
       rebuildTray(); // its "Today" line starts again too
       push();
     }
@@ -1667,7 +1934,7 @@ app.whenReady().then(async () => {
     let lastSeen; // only changes are logged
     setInterval(async () => {
       if (checking) return;
-      if (!store.hasOpenableDone()) {
+      if (away.isAway() || !store.hasOpenableDone()) { // nobody there: a chat that is open on screen has not been seen
         store.markViewing(null);
         return;
       }
@@ -1709,6 +1976,7 @@ app.whenReady().then(async () => {
 
 app.on('second-instance', () => askForPet()); // starting Claus again while it runs: show the pet, even one that Follow Claude or auto-hide keeps away
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('before-quit', () => {
   openChat.stop();
   ctrlWatcher.stop();

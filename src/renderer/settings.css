@@ -115,6 +115,40 @@ h2:first-child { margin-top: 0; }
 .stats dt { color: var(--dim); }
 .stats dd { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+/* a reward that is not unlocked yet */
+:is(.tile, .swatch):disabled { cursor: default; opacity: .45; filter: grayscale(1); }
+:is(.tile, .swatch):disabled:hover { transform: none; background-color: var(--stage-bg); }
+.swatch:disabled:hover { background: var(--sw); }
+.tile, .swatch { position: relative; }
+:is(.tile, .swatch):disabled::after { content: '🔒'; position: absolute; right: -4px; bottom: -4px; font-size: 11px; }
+
+.diag { max-height: 220px; overflow: auto; margin: 6px 0 14px; padding: 10px 12px; border-radius: 8px; background: var(--card); color: var(--dim); font: 11.5px/1.5 Consolas, monospace; white-space: pre-wrap; user-select: text; }
+
+/* your own sounds: one row per kind of alert */
+.own-sounds { display: grid; gap: 6px; margin-bottom: 22px; }
+.own-sound { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 30px; }
+.own-sound .file { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.own-sound .file.bad { color: #f0d98a; }
+
+/* the 30-day chart: one measure at a time, so one colour and no legend */
+.chart { position: relative; height: 180px; margin: 26px 0 12px; padding: 8px 0 22px 38px; }
+.chart .plot { position: relative; height: 100%; display: flex; gap: 2px; }
+.chart .grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); }
+.chart .grid span { position: absolute; right: 100%; margin-right: 8px; top: -8px; line-height: 16px; font-size: 11px; color: var(--dim); white-space: nowrap; }
+.chart .day { position: relative; flex: 1 1 0; height: 100%; min-width: 0; outline: none; }
+.chart .day i { position: absolute; left: 0; right: 0; bottom: 0; max-width: 24px; margin: 0 auto; height: var(--h); min-height: var(--min); border-radius: 4px 4px 0 0; background: #338ced; }
+.chart .day:hover, .chart .day:focus-visible { background: #ffffff12; }
+.chart .day:hover i, .chart .day:focus-visible i { background: #6cb0f5; }
+.chart .day em { position: absolute; top: 100%; right: 0; margin-top: 4px; font-style: normal; font-size: 11px; color: var(--dim); white-space: nowrap; }
+.chart .tip { position: absolute; z-index: 2; top: -4px; transform: translate(-50%, -100%); padding: 5px 9px; border-radius: 7px; background: #3a3a44; color: var(--fg); font-size: 12px; white-space: nowrap; pointer-events: none; }
+.chart .none { position: absolute; inset: 40% 0 auto; text-align: center; color: var(--dim); }
+.table table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.table th { font-weight: 400; color: var(--dim); text-align: right; padding: 5px 0 5px 10px; }
+.table td { text-align: right; padding: 5px 0 5px 10px; border-top: 1px solid var(--line); white-space: nowrap; }
+.table :is(th, td):first-child { text-align: left; padding-left: 0; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+.table summary { color: var(--dim); font-size: 12px; cursor: pointer; margin-bottom: 6px; }
+.actions.gap { margin-top: 12px; }
+
 /* pet per project: one row per project that has its own pet */
 .project-pets { display: grid; gap: 6px; margin-bottom: 14px; }
 .project-pet { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; }
