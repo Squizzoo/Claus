@@ -115,6 +115,19 @@ h2:first-child { margin-top: 0; }
 .stats dt { color: var(--dim); }
 .stats dd { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+/* a reward that is not unlocked yet */
+:is(.tile, .swatch):disabled { cursor: default; opacity: .45; filter: grayscale(1); }
+:is(.tile, .swatch):disabled:hover { transform: none; background-color: var(--stage-bg); }
+.swatch:disabled:hover { background: var(--sw); }
+.tile, .swatch { position: relative; }
+:is(.tile, .swatch):disabled::after { content: '🔒'; position: absolute; right: -4px; bottom: -4px; font-size: 11px; }
+
+/* your own sounds: one row per kind of alert */
+.own-sounds { display: grid; gap: 6px; margin-bottom: 22px; }
+.own-sound { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 30px; }
+.own-sound .file { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.own-sound .file.bad { color: #f0d98a; }
+
 /* the 30-day chart: one measure at a time, so one colour and no legend */
 .chart { position: relative; height: 180px; margin: 26px 0 12px; padding: 8px 0 22px 38px; }
 .chart .plot { position: relative; height: 100%; display: flex; gap: 2px; }

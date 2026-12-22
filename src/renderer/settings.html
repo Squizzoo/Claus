@@ -38,6 +38,9 @@
         <div id="skins" class="swatches" role="radiogroup" aria-label="Colour"></div>
         <h2>Accessory</h2>
         <div id="accessories" class="tiles" role="radiogroup" aria-label="Accessory"></div>
+        <p class="hint" id="rewards-text"></p>
+        <label class="switch"><input type="checkbox" id="seasonal"><span class="track"></span><span class="label">Hat of the season</span></label>
+        <p class="hint">A Santa hat in December and a pumpkin at the end of October, only while no accessory is chosen.</p>
         <h2>Mustache</h2>
         <div id="mustaches" class="tiles" role="radiogroup" aria-label="Mustache"></div>
         <h2>Size</h2>
@@ -54,6 +57,11 @@
         <h2>Sound pack</h2>
         <p class="hint">Pick a pack, and press ✓ ? ! to hear what a finished chat, a question and an approval sound like.</p>
         <div id="packs"></div>
+
+        <h2>Your own sounds</h2>
+        <p class="hint">Use a file of your own for an alert: WAV, MP3 or OGG, up to 1 MB. Claus keeps a copy and plays at most 5 seconds of it.</p>
+        <p id="sounds-note" class="status warn" hidden></p>
+        <div id="own-sounds" class="own-sounds"></div>
 
         <h2>Volume</h2>
         <div id="volume" class="seg" role="radiogroup" aria-label="Volume"></div>

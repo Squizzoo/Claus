@@ -31,6 +31,8 @@ const { createChatWatcher } = require('./chat-watch');
 const { showToast, showNotice } = require('./toast');
 const hotkeyLib = require('./hotkey');
 const contextLib = require('./context');
+const rewardsLib = require('./rewards');
+const customSounds = require('./custom-sounds');
 const historyLib = require('./history');
 const { createAway } = require('./away');
 const { createAllDone } = require('./all-done');
@@ -102,6 +104,9 @@ function loadSettings() {
   settings.streak = celebrateLib.sanitizeStreak(settings.streak);
   settings.daily = dailyLib.sanitize(settings.daily);
   settings.history = Array.isArray(settings.history) ? historyLib.sanitize(settings.history) : historyLib.seed(settings.streak, settings.daily); // first run after an update
+  settings.rewards = rewardsLib.sanitize(settings.rewards);
+  settings.look = rewardsLib.enforce(settings.look, settings.rewards, lookLib.DEFAULTS);
+  settings.sounds = customSounds.sanitize(settings.sounds);
   Object.assign(settings, lookLib.sanitizeBehaviour(settings, lookLib.BEHAVIOUR_DEFAULTS));
   applyPrefs();
 }
@@ -243,7 +248,7 @@ function createWindow() {
   win = makeWindow('pet', petBounds());
   win.once('ready-to-show', () => win.showInactive());
   // The renderer starts with the default cat; send the saved look as soon as the page is there.
-  win.webContents.once('did-finish-load', () => push());
+  win.webContents.once('did-finish-load', () => { sendCustomSounds(); push(); });
   panelWin = makeWindow('panel', { x: petPos.x, y: petPos.y, width: PANEL_W, height: 100 });
   // The list closes when focus goes somewhere else. Clicking the pet moves focus between our own
   // two windows, so wait a moment and look: the pet's own click (toggle-panel) decides in that case.
@@ -278,10 +283,19 @@ function keep(event, date) {
 function collectFinished() {
   let together = 0;
   const finished = store.takeFinished();
+  const best = settings.rewards.best;
   for (const e of finished) {
+    settings.rewards = rewardsLib.bump(settings.rewards, new Date(e.at));
     settings.streak = celebrateLib.bumpStreak(settings.streak, new Date(e.at));
     keep({ project: e.project, finished: 1 }, new Date(e.at));
     if (!e.muted) together = Math.max(together, celebrator.record(e.at));
+  }
+  const won = rewardsLib.REWARDS.find((w) => w.days > best && w.days <= settings.rewards.best);
+  if (won && !SHOT_RUN) {
+    debugLog(`reward: ${won.id}`);
+    setTimeout(() => { // after the chime of the chat that earned it
+      if (!away.isAway()) announce({ title: `${won.label} unlocked`, body: `${won.days} days in a row with a finished chat. Find it in Settings, Appearance.`, states: ['done'], party: 5 });
+    }, 5000);
   }
   const times = store.takeTimes();
   for (const { ms, project } of times.waits) {
@@ -377,11 +391,13 @@ function push(opts = {}) {
   const together = collectFinished();
   const base = store.snapshot();
   for (const s of base.sessions) s.context = contextLib.gauge(s.context, settings.look.context); // what the row shows; the model id stays here
+  const look = lookLib.effectiveLook(base.sessions, settings.look, settings.projectLooks); // a chat that needs you can bring its project's own pet
+  const hat = SHOT_RUN ? '' : lookLib.seasonalAccessory(look, new Date());
   const snap = {
     ...base,
     muted: settings.muted,
     prefs: settings.prefs,
-    look: lookLib.effectiveLook(base.sessions, settings.look, settings.projectLooks), // a chat that needs you can bring its project's own pet
+    look: hat ? { ...look, accessory: hat } : look,
     finishedToday: celebrateLib.finishedToday(settings.streak, new Date()),
     daily: todaySummary(),
     snoozeUntil: snoozed() ? settings.notify.snoozeUntil : 0,
@@ -1166,6 +1182,8 @@ function settingsSnapshot() {
     finishedToday: celebrateLib.finishedToday(settings.streak, new Date()),
     history: historyLib.report(settings.history, new Date()),
     contextModes: contextLib.MODES,
+    rewards: rewardsLib.describe(settings.rewards, new Date()),
+    sounds: { files: Object.fromEntries(Object.entries(settings.sounds).map(([k, s]) => [k, s.name || `${k}.${s.ext}`])), failed: badSounds, note: soundNote },
     daily: todaySummary(),
     quietNow: lookLib.isQuiet(new Date(), settings.look.quiet),
     notify: { ...settings.notify, snoozeUntil: snoozed() ? settings.notify.snoozeUntil : 0 },
@@ -1578,6 +1596,7 @@ ipcMain.on('set-prefs', (_e, patch) => updatePrefs(patch));
 function updateLook(patch) {
   const before = settings.look;
   settings.look = lookLib.merge(settings.look, patch);
+  if (!SHOT_RUN) settings.look = rewardsLib.enforce(settings.look, settings.rewards, before);
   if (settings.look.size !== before.size) resizePet(lookLib.sizePx(before.size));
   if (settings.look.opacity !== before.opacity && win && !win.isDestroyed() && petShown) win.setOpacity(petOpacity());
   saveSettings();
@@ -1614,14 +1633,63 @@ function applyBehaviour(patch) {
  * stays silent in quiet hours; the settings window asks for a specific pack and kind and, as an explicit click, plays in quiet hours too.
  */
 const PREVIEW_KINDS = ['done', 'question', 'approval'];
+// ---------- your own sounds ----------
+const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
+let soundNote = ''; // why the last choice did not work
+let badSounds = []; // kinds whose file the page could not decode
+/** Gives the pet page the bytes of every chosen file; it keeps them decoded. */
+function sendCustomSounds() {
+  if (SHOT_RUN || !win || win.isDestroyed()) return;
+  badSounds = [];
+  win.webContents.send('custom-sounds', Object.fromEntries(PetSounds.KINDS.map((k) => [k, customSounds.read(soundsDir(), k, settings.sounds)]).filter(([, b]) => b)));
+}
+async function chooseSound(kind) {
+  if (!PetSounds.KINDS.includes(kind) || SHOT_RUN) return;
+  let file = process.env.CLAUDE_PET_PORT ? process.env.CLAUDE_PET_SOUND_FILE : ''; // a test instance cannot click a native dialog
+  if (!file) {
+    const parent = settingsWin && !settingsWin.isDestroyed() ? settingsWin : undefined;
+    const r = await dialog.showOpenDialog(parent, { title: 'Choose a sound', properties: ['openFile'], filters: [{ name: 'Sounds', extensions: customSounds.EXTENSIONS }] });
+    if (r.canceled || !r.filePaths[0]) return;
+    file = r.filePaths[0];
+  }
+  const done = customSounds.install(soundsDir(), kind, file);
+  soundNote = done.error || '';
+  if (!done.error) {
+    settings.sounds = { ...settings.sounds, [kind]: done };
+    saveSettings();
+    sendCustomSounds();
+  }
+  sendSettings();
+}
+ipcMain.on('choose-sound', (_e, kind) => chooseSound(kind).catch((err) => debugLog(`choose sound failed: ${err.message}`)));
+ipcMain.on('remove-sound', (_e, kind) => {
+  if (!settings.sounds[kind]) return;
+  const { [kind]: _gone, ...rest } = settings.sounds;
+  settings.sounds = rest;
+  soundNote = '';
+  try {
+    customSounds.remove(soundsDir(), kind);
+  } catch {
+    /* the copy stays behind; it is not used any more */
+  }
+  saveSettings();
+  sendCustomSounds();
+  sendSettings();
+});
+ipcMain.on('custom-sound-state', (_e, s) => {
+  badSounds = s && Array.isArray(s.failed) ? s.failed.filter((k) => PetSounds.KINDS.includes(k)) : [];
+  sendSettings();
+});
+
 function previewSound(req) {
   if (settings.muted || !win || win.isDestroyed()) return;
   let sound = currentSound();
   let kind = 'done';
   if (req && typeof req === 'object') {
     const l = lookLib.merge(settings.look, { pack: req.pack, volume: req.volume });
-    sound = { pack: l.pack, volume: l.volume };
+    sound = { pack: l.pack, volume: l.volume, packOnly: req.custom !== true }; // the pack buttons play the pack, also when you chose a file of your own
     if (PREVIEW_KINDS.includes(req.kind)) kind = req.kind;
+    if (req.custom === true && PetSounds.KINDS.includes(req.kind)) sound.kind = req.kind; // also 'celebrate', which is no alert state
   }
   if (sound) win.webContents.send('alert', { states: [kind], sound });
 }

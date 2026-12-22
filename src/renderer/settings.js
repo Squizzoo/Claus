@@ -240,7 +240,7 @@
     parent.append(b);
     return b;
   }
-  const accButtons = PetArt.ACCESSORY_ORDER.map((id) => tile($('accessories'), PetArt.ACCESSORIES[id].label, PetArt.ACCESSORIES[id].art, '-30 -44 60 54', () => pick({ accessory: id }), { accessory: id }));
+  const accButtons = PetArt.ACCESSORY_ORDER.map((id) => tile($('accessories'), PetArt.ACCESSORIES[id].label, PetArt.ACCESSORIES[id].art, PetArt.ACCESSORIES[id].box || '-30 -44 60 54', () => pick({ accessory: id }), { accessory: id }));
   const stacheButtons = PetArt.MUSTACHE_ORDER.map((id) => tile($('mustaches'), PetArt.MUSTACHES[id].label, PetArt.MUSTACHES[id].art, '-28 -12 56 24', () => pick({ mustache: id }), { mustache: id }));
 
   // sound packs: the pack itself, and three small buttons to hear its finished, question and approval sounds
@@ -268,6 +268,57 @@
     $('packs').append(row);
     return row;
   });
+
+  // your own sound files: choose one, hear it, or go back to the sound of the pack
+  const OWN_KINDS = [['done', 'Finished'], ['question', 'Question'], ['approval', 'Approval'], ['overdue', 'Waiting too long'], ['celebrate', 'Celebration']];
+  const ownRows = OWN_KINDS.map(([kind, label]) => {
+    const row = el('div', 'own-sound');
+    row.dataset.kind = kind;
+    const file = el('span', 'file');
+    const acts = el('div', 'seg');
+    const button = (text, title, onClick) => {
+      const b = el('button', '', text);
+      b.type = 'button';
+      b.title = title;
+      b.setAttribute('aria-label', `${label}: ${title.toLowerCase()}`);
+      b.addEventListener('click', onClick);
+      acts.append(b);
+      return b;
+    };
+    button('▶', 'Hear it', () => window.pet.previewSound({ custom: true, pack: st && st.look.pack, volume: st && st.look.volume, kind }));
+    button('Choose...', 'Choose a sound file', () => window.pet.chooseSound(kind));
+    const reset = button('Use the pack', 'Use the sound of the pack again', () => window.pet.removeSound(kind));
+    row.append(el('span', '', label), file, acts);
+    $('own-sounds').append(row);
+    return { kind, file, reset };
+  });
+  function renderOwnSounds(s) {
+    if (!s) return;
+    $('sounds-note').hidden = !s.note;
+    $('sounds-note').textContent = s.note;
+    for (const { kind, file, reset } of ownRows) {
+      const bad = s.failed.includes(kind);
+      file.className = `file${bad ? ' bad' : ''}`;
+      file.textContent = !s.files[kind] ? 'Sound of the pack' : bad ? `${s.files[kind]} cannot be played, the pack's sound is used` : s.files[kind];
+      file.title = file.textContent;
+      reset.disabled = !s.files[kind];
+      reset.hidden = !s.files[kind];
+    }
+  }
+  $('seasonal').addEventListener('change', (e) => pick({ seasonal: e.target.checked }));
+  /** Rewards that are still locked cannot be picked; the tooltip says how to get them. */
+  function renderRewards(r) {
+    if (!r) return;
+    $('rewards-text').textContent = r.text;
+    for (const b of [...accButtons, ...skinButtons]) {
+      const id = b.dataset.accessory || b.dataset.skin;
+      const why = r.locked[id];
+      const label = b.dataset.accessory ? PetArt.ACCESSORIES[id].label : PetArt.SKINS[id].label;
+      b.disabled = Boolean(why);
+      b.title = why || label;
+      b.setAttribute('aria-label', why || label);
+    }
+  }
 
   /** A row of pill buttons, one of which is selected. */
   function segmented(container, items, onPick) {
@@ -419,6 +470,9 @@
     renderProjectPets(st.projectPets || []);
     renderToday(st.daily);
     renderHistory(st.history);
+    renderRewards(st.rewards);
+    renderOwnSounds(st.sounds);
+    $('seasonal').checked = look.seasonal;
     $('history').checked = look.history;
     if (st.contextModes && !contextButtons.length) contextButtons = segmented($('context'), st.contextModes.map((m) => [m.id, m.label]), (id) => pick({ context: id }));
     setChecked(contextButtons, (b) => b.dataset.value === look.context);

@@ -595,9 +595,42 @@
 
   // ---------- sound ----------
   // The tunes live in sounds.js; main.js sends {pack, volume} along, or nothing at all while muted or in quiet hours.
+  // Your own files (custom-sounds.js) come as bytes and are kept decoded; one that cannot be decoded leaves the pack's tune in place.
+  const CUSTOM_MAX_S = 5;
+  let custom = {};
+  async function loadCustom(files) {
+    const next = {};
+    const failed = [];
+    for (const [kind, bytes] of Object.entries(files || {})) {
+      try {
+        audio = audio || new AudioContext();
+        next[kind] = await audio.decodeAudioData(new Uint8Array(bytes).buffer);
+      } catch {
+        failed.push(kind);
+      }
+    }
+    custom = next;
+    window.pet.customSoundState({ failed });
+  }
+  function playCustom(buffer, volume) {
+    const src = audio.createBufferSource();
+    const g = audio.createGain();
+    const t = audio.currentTime;
+    const len = Math.min(buffer.duration, CUSTOM_MAX_S);
+    const loud = 0.6 * (Math.max(0, Math.min(100, Number(volume))) / 100);
+    src.buffer = buffer;
+    g.gain.setValueAtTime(loud, t);
+    if (buffer.duration > CUSTOM_MAX_S) { // fade out instead of a hard cut
+      g.gain.setValueAtTime(loud, t + len - 0.4);
+      g.gain.linearRampToValueAtTime(0, t + len);
+    }
+    src.connect(g).connect(audio.destination);
+    src.start(t, 0, len);
+  }
   function playSound(kind, cfg) {
     try {
       audio = audio || new AudioContext();
+      if (custom[kind] && !(cfg && cfg.packOnly)) return playCustom(custom[kind], cfg ? cfg.volume : 100);
       const t0 = audio.currentTime;
       for (const n of PetSounds.plan(cfg && cfg.pack, kind, cfg && cfg.volume)) {
         const o = audio.createOscillator();
@@ -758,7 +791,8 @@
   }
 
   window.pet.onState(render);
-  window.pet.onAlert((a) => playSound(PetSounds.topKind(a.states), a.sound));
+  if (ROLE === 'pet') window.pet.onCustomSounds(loadCustom);
+  window.pet.onAlert((a) => playSound((a.sound && a.sound.kind) || PetSounds.topKind(a.states), a.sound));
   window.pet.onCelebrate((c) => {
     celebrate(c.count);
     if (c.sound) playSound('celebrate', c.sound);

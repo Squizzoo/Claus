@@ -89,8 +89,9 @@
     blue: { label: 'Blue', body: '#7fb6ef', ink: '#1f3350' },
     green: { label: 'Green', body: '#8bd48f', ink: '#1f4a2a' },
     purple: { label: 'Purple', body: '#b08cf0', ink: '#2e2250' },
+    gold: { label: 'Gold', body: '#f4c430', ink: '#4a3208' }, // a reward, see rewards.js
   };
-  const SKIN_ORDER = ['default', 'ginger', 'cream', 'grey', 'black', 'white', 'pink', 'blue', 'green', 'purple'];
+  const SKIN_ORDER = ['default', 'ginger', 'cream', 'grey', 'black', 'white', 'pink', 'blue', 'green', 'purple', 'gold'];
 
   // Drawn around (0, 0) = the middle of the top of the head, upwards; `at` moves it from the pet's anchors.top.
   const ACCESSORIES = {
@@ -115,8 +116,35 @@
       at: [0, 4],
       art: '<g transform="rotate(10)"><path d="M-15 3 L0 -36 L15 3 Z" fill="#ff7ab6"/><path d="M-10 -9 L10 -9 M-6 -19 L6 -19" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round"/><circle cx="0" cy="-38" r="4.5" fill="#ffe36e"/></g>',
     },
+    // the last two are rewards, see rewards.js
+    halo: {
+      label: 'Halo',
+      at: [0, -9],
+      box: '-30 -27 60 54',
+      art: '<ellipse cx="0" cy="0" rx="21" ry="6" fill="none" stroke="#d99a00" stroke-width="6"/><ellipse cx="0" cy="0" rx="21" ry="6" fill="none" stroke="#ffdf5e" stroke-width="3.6"/>',
+    },
+    headphones: {
+      label: 'Headphones',
+      at: [0, 0],
+      box: '-42 -14 84 60',
+      face: true, // sits around the head: as wide as the face (face.ears: a head that is wider than its eyes suggest)
+      art: '<path d="M-32 26 C-34 -14 34 -14 32 26" fill="none" stroke="#2d2f3a" stroke-width="5.5" stroke-linecap="round"/><rect x="-39" y="15" width="13" height="25" rx="6" fill="#e8574b"/><rect x="26" y="15" width="13" height="25" rx="6" fill="#e8574b"/>',
+    },
   };
-  const ACCESSORY_ORDER = ['none', 'bow', 'hat', 'crown', 'party'];
+  const ACCESSORY_ORDER = ['none', 'bow', 'hat', 'crown', 'party', 'halo', 'headphones'];
+  // Hats of the season: worn for a while by a pet without an accessory, never chosen or saved (see look.js seasonalAccessory).
+  const SEASONAL = {
+    santa: {
+      label: 'Santa hat',
+      at: [0, 4],
+      art: '<path d="M-19 0 C-16 -24 -2 -36 14 -31 C24 -28 28 -18 27 -9 C22 -17 17 -19 13 -17 C18 -10 19 -5 19 0 Z" fill="#d8322b"/><rect x="-23" y="-4" width="46" height="9" rx="4.5" fill="#ffffff"/><circle cx="27" cy="-7" r="5.5" fill="#ffffff"/>',
+    },
+    pumpkin: {
+      label: 'Pumpkin',
+      at: [0, 4],
+      art: '<path d="M0 -22 C0 -29 4 -32 8 -32" fill="none" stroke="#4f8a3a" stroke-width="4.5" stroke-linecap="round"/><ellipse cx="-11" cy="-10" rx="11" ry="12.5" fill="#e8791f"/><ellipse cx="11" cy="-10" rx="11" ry="12.5" fill="#e8791f"/><ellipse cx="0" cy="-10" rx="10" ry="13.5" fill="#f58f2e"/>',
+    },
+  };
 
   // A mustache is its own slot (it goes with any accessory). Drawn around (0, 0) = the middle of the upper lip,
   // about 34 wide for a pet whose eyes are 36 apart; buildPet scales and places it from the pet's face measurements.
@@ -273,7 +301,7 @@
       front: '<rect class="inner" x="40" y="64" width="70" height="46" rx="11"/>'
         + '<rect class="dark" x="42" y="132" width="24" height="7" rx="3"/><rect class="dark" x="84" y="132" width="24" height="7" rx="3"/>'
         + '<circle class="dark" cx="46" cy="122" r="3"/><circle class="dark" cx="104" cy="122" r="3"/>',
-      face: { cx: 75, eyeY: 84, eyeDx: 16, eyeR: 6, mouthY: 98, mouthW: 0.9 },
+      face: { cx: 75, eyeY: 84, eyeDx: 16, eyeR: 6, mouthY: 98, mouthW: 0.9, ears: 1.4 },
       vars: { '--tail-w': '5' },
       anchors: { vein: [75, 34], top: [75, 54], bow: [112, 57] },
     },
@@ -287,7 +315,7 @@
       body: '<rect id="body" class="fur" x="26" y="56" width="98" height="64" rx="16"/>',
       front: '<rect class="fur" x="12" y="82" width="18" height="16" rx="6"/><rect class="fur" x="120" y="82" width="18" height="16" rx="6"/>'
         + '<rect class="inner" x="36" y="62" width="30" height="6" rx="3"/>',
-      face: { cx: 75, eyeY: 86, eyeDx: 17, eyeR: 6, mouthY: 101, cheeks: { dx: 31, y: 96, rx: 6.5, ry: 4 } },
+      face: { cx: 75, eyeY: 86, eyeDx: 17, eyeR: 6, mouthY: 101, ears: 1.6, cheeks: { dx: 31, y: 96, rx: 6.5, ry: 4 } },
       anchors: { vein: [75, 38], top: [75, 56], bow: [110, 60] },
     },
     alien: {
@@ -384,10 +412,10 @@
     const p = PETS[key];
     const c = colorsFor(p, skinId);
     const tail = p.tail ? p.tail.markup || `<path class="tail" d="${p.tail.d}"/>` : '';
-    const acc = own(ACCESSORIES, accessoryId) ? ACCESSORIES[accessoryId] : null;
+    const acc = own(ACCESSORIES, accessoryId) ? ACCESSORIES[accessoryId] : own(SEASONAL, accessoryId) ? SEASONAL[accessoryId] : null;
     // a bow goes to the pet's own spot when it has one (car, robot), else beside the top of the head
     const spot = accessoryId === 'bow' && p.anchors.bow ? p.anchors.bow : acc && acc.art ? [p.anchors.top[0] + acc.at[0], p.anchors.top[1] + acc.at[1]] : null;
-    const accessory = spot ? `<g class="accessory" transform="translate(${spot[0]} ${spot[1]})">${acc.art}</g>` : '';
+    const accessory = spot ? `<g class="accessory" transform="translate(${spot[0]} ${spot[1]})${acc.face ? ` scale(${f(p.face.ears || p.face.eyeDx / 18)})` : ''}">${acc.art}</g>` : '';
     // the mustache sits on the upper lip: under the nose, over the top of the mouth; face.stache can nudge it (dy) or resize it (s)
     const st = p.face.stache || {};
     const stache = own(MUSTACHES, mustacheId) && MUSTACHES[mustacheId].art
@@ -448,5 +476,5 @@
     return Math.round((IDLE_GAP[0] + rand() * (IDLE_GAP[1] - IDLE_GAP[0])) * factor);
   }
 
-  return { PETS, ORDER, DEFAULT_PET, SKINS, SKIN_ORDER, ACCESSORIES, ACCESSORY_ORDER, IDLE_ACTIONS, IDLE_GAP, pickIdleAction, nextIdleDelay, MUSTACHES, MUSTACHE_ORDER, REQUIRED_IDS, REQUIRED_CLASSES, buildPet, faceMarkup, mix, fillColors };
+  return { PETS, ORDER, DEFAULT_PET, SKINS, SKIN_ORDER, ACCESSORIES, ACCESSORY_ORDER, SEASONAL, IDLE_ACTIONS, IDLE_GAP, pickIdleAction, nextIdleDelay, MUSTACHES, MUSTACHE_ORDER, REQUIRED_IDS, REQUIRED_CLASSES, buildPet, faceMarkup, mix, fillColors };
 });
