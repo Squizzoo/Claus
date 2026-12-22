@@ -13,7 +13,7 @@ const MONITOR = [
   { id: 'follow', label: 'Follow the window I work in' },
 ];
 
-const DEFAULTS = { snap: 'off', fullscreen: false, monitor: 'stay', clickThrough: false };
+const DEFAULTS = { snap: 'off', fullscreen: false, monitor: 'stay', clickThrough: false, toss: true };
 
 const SNAP_THRESHOLD = 24; // px from an edge within which `edges` pulls the pet in
 const FOLLOW_AFTER_MS = 3000; // a new monitor must stay the active one this long before the pet moves
@@ -25,6 +25,7 @@ function choices() {
     monitor: MONITOR.map((m) => m.id),
     fullscreen: [true, false],
     clickThrough: [true, false],
+    toss: [true, false],
   };
 }
 
@@ -76,6 +77,37 @@ function snapPosition(pos, workArea, size, mode, margin = 16, threshold = SNAP_T
     return v;
   };
   return { x: axis(p.x, left, right), y: axis(p.y, top, bottom) };
+}
+
+// ---------- toss ----------
+const TOSS_WINDOW_MS = 100; // the speed is measured over the last moment before letting go
+const TOSS_MIN = 1.2; // px per ms; an ordinary drag that ends is far slower
+const TOSS_MAX = 5;
+const TOSS_GLIDE = 220; // how far it glides: this many ms at the speed it was let go with
+const TOSS_MS = 480; // how long the glide takes
+
+/** Remembers where the cursor was ({x, y, t}); only the last moment matters. */
+function addSample(samples, s) {
+  return [...samples.filter((p) => s.t - p.t <= TOSS_WINDOW_MS), s];
+}
+
+/** How far a pet that was let go at the last sample glides on ({dx, dy}), or null when it was not moving fast enough. */
+function tossVector(samples) {
+  if (samples.length < 2) return null;
+  const a = samples[0];
+  const b = samples[samples.length - 1];
+  const ms = Math.max(b.t - a.t, 16);
+  const speed = Math.hypot(b.x - a.x, b.y - a.y) / ms;
+  if (speed < TOSS_MIN) return null;
+  const k = (TOSS_GLIDE * Math.min(1, TOSS_MAX / speed)) / ms;
+  return { dx: (b.x - a.x) * k, dy: (b.y - a.y) * k };
+}
+
+/** Where it lands: on the monitor its middle glides onto, else against the edge of its own; always fully inside a work area. */
+function tossTarget(pos, vector, areas, own, size) {
+  const p = { x: pos.x + vector.dx, y: pos.y + vector.dy };
+  const area = areas.find((a) => cursorOver({ x: p.x + size / 2, y: p.y + size / 2 }, a)) || own;
+  return { pos: clampTo(p, area, size), area };
 }
 
 /** Where the pet is inside the free room of a work area, as fractions (0 = left/top edge, 1 = right/bottom edge). */
@@ -146,6 +178,7 @@ function cursorOver(cursor, bounds) {
 }
 
 module.exports = {
+  TOSS_MS, addSample, tossVector, tossTarget,
   DEFAULTS, SNAP, MONITOR, SNAP_THRESHOLD, FOLLOW_AFTER_MS, GRAB_HOLD_MS, clickThroughReason,
   choices, sanitize, merge, clampTo, snapPosition, relativeOf, followTarget, resizeAnchor, shouldFollow, clickThroughDecision, cursorOver,
 };

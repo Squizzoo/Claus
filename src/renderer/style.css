@@ -89,6 +89,9 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: transparen
 #card > header { flex: none; display: flex; justify-content: space-between; padding: 10px 14px 8px; font-weight: 600; letter-spacing: .02em; border-bottom: 1px solid #ffffff14; }
 #count { color: var(--panel-dim); font-weight: 400; }
 #card button { font: inherit; color: inherit; }
+/* what happened while nobody was at the computer; exactly SIZES.note of view.js high */
+#away-note { flex: none; height: 30px; padding: 0 14px; line-height: 30px; font-size: 11.5px; background: #6c9bd826; color: #c5d9f5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#away-note[hidden] { display: none; }
 
 /* search + options */
 #tools { flex: none; display: flex; gap: 6px; padding: 8px 10px 6px; }
@@ -139,6 +142,9 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: transparen
 .row.nested .name { font-weight: 500; font-size: 12.5px; }
 .kids { display: inline-block; margin-left: 7px; padding: 0 6px; border-radius: 8px; background: #ffffff1c; color: var(--panel-dim); font-size: 10.5px; font-weight: 600; line-height: 16px; vertical-align: 1px; }
 .row.muted { opacity: .6; }
+/* put aside with "remind me later" */
+.row.later { opacity: .6; background: none; box-shadow: none; }
+.row.later .dot { opacity: .5; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: #5b5f66; }
 /* working: a spinning amber ring and amber text; idle: a dim dot and dimmed name, so the two are easy to tell apart */
 .s-working .dot { background: transparent; border: 2px solid #e8b04a44; border-top-color: #e8b04a; animation: spin 0.9s linear infinite; }
@@ -150,6 +156,12 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: transparen
 .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .flag { font-size: 10px; font-weight: 400; }
 .sub { color: var(--panel-dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* how full the context is: a thin line at the bottom of the row */
+.ctx { position: absolute; left: 36px; right: 48px; bottom: 5px; height: 2px; border-radius: 1px; background: #6c9bd833; overflow: hidden; pointer-events: none; }
+.ctx i { display: block; width: var(--w); height: 100%; background: #6c9bd8; }
+.ctx.high { background: #e8b04a33; } .ctx.high i { background: #e8b04a; }
+.nested .ctx { left: 56px; bottom: 3px; } .nested.depth-2 .ctx { left: 76px; }
+.compact .ctx { display: none; }
 .short { display: none; }
 .compact .row > div:nth-child(2) { display: flex; align-items: baseline; gap: 8px; }
 .compact .name { flex: 0 1 auto; }

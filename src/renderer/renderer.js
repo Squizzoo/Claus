@@ -54,7 +54,7 @@
   // The height the window wants. Built from the list WITHOUT the search query, so it does not jump while typing.
   function wantedHeight(state) {
     const view = PetView.buildView(state.sessions, state.prefs, '');
-    return PetView.wantedHeight(view, { density: state.prefs.density, footer: footerVisible(state), options: optsOpen }, MAX_PANEL);
+    return PetView.wantedHeight(view, { density: state.prefs.density, footer: footerVisible(state), options: optsOpen, note: Boolean(state.awayNote) }, MAX_PANEL);
   }
 
   // ---------- rendering ----------
@@ -76,7 +76,9 @@
   function rowTitle(r, sub) {
     const u = showTokens(r) ? r.usage : null;
     const f = PetView.formatTokens;
-    const tip = u ? `\nTokens: ${f(u.input)} in · ${f(u.output)} out · ${f(u.cacheWrite)} cache written · ${f(u.cacheRead)} cache read` : '';
+    const c = r.context;
+    const full = c ? `\nContext: ${f(c.tokens)} tokens${c.percent === null ? '' : `, ${c.percent}% full`}` : '';
+    const tip = full + (u ? `\nTokens: ${f(u.input)} in · ${f(u.output)} out · ${f(u.cacheWrite)} cache written · ${f(u.cacheRead)} cache read` : '');
     if (r.terminal) return `${r.name}\n${sub}\nClick to bring its terminal window forward${tip}`;
     return r.jumpable ? `${r.name}\n${sub}${tip}` : `This chat is not in Claude Desktop, so it cannot be opened from here${tip}`;
   }
@@ -85,12 +87,14 @@
   function rowTexts(r, showFolder) {
     const now = Date.now();
     let when;
-    if (r.overdue) when = `waiting ${PetView.formatDuration(now - r.since)}!`;
+    if (r.remindAt) when = `reminds you at ${new Date(r.remindAt).toTimeString().slice(0, 5)}`;
+    else if (r.overdue) when = `waiting ${PetView.formatDuration(now - r.since)}!`;
     else if (r.state === 'working') when = `for ${PetView.formatDuration(now - (r.turnStart || r.since))} · active ${PetView.formatAgo(now - r.lastActive)}`;
     else when = ago(r.since);
+    const ctx = r.context ? ` · ctx ${r.context.percent === null ? PetView.formatTokens(r.context.tokens) : `${r.context.percent}%`}` : '';
     const tokens = showTokens(r) ? ` · ${PetView.formatTokens(r.tokens)} tok` : '';
     return {
-      sub: `${PHRASE[r.state]} ${r.state === 'working' ? '' : '· '}${when}${tokens}${showFolder && r.folder ? ' · ' + r.folder : ''}`,
+      sub: `${PHRASE[r.state]} ${r.state === 'working' ? '' : '· '}${when}${ctx}${tokens}${showFolder && r.folder ? ' · ' + r.folder : ''}`,
       short: shortAge(r.state === 'working' ? r.turnStart || r.since : r.since),
     };
   }
@@ -188,7 +192,7 @@
 
   function rowEl(r, showFolder) {
     const li = document.createElement('li');
-    li.className = `row s-${r.state}${r.jumpable ? '' : ' nojump'}${r.overdue ? ' late' : ''}${r.muted ? ' muted' : ''}${r.pinned ? ' pinned' : ''}${r.depth ? ` nested depth-${r.depth}` : ''}${r.childCount ? ' parent' : ''}`;
+    li.className = `row s-${r.state}${r.jumpable ? '' : ' nojump'}${r.overdue ? ' late' : ''}${r.muted ? ' muted' : ''}${r.remindAt ? ' later' : ''}${r.pinned ? ' pinned' : ''}${r.depth ? ` nested depth-${r.depth}` : ''}${r.childCount ? ' parent' : ''}`;
     li.dataset.id = r.id;
     li.dataset.jump = r.jumpable ? '1' : '';
     li.tabIndex = 0;
@@ -200,10 +204,10 @@
     const text = document.createElement('div');
     const name = document.createElement('div');
     name.className = 'name';
-    if (r.pinned || r.muted) {
+    if (r.pinned || r.muted || r.remindAt) {
       const flag = document.createElement('span');
       flag.className = 'flag';
-      flag.textContent = `${r.pinned ? '📌' : ''}${r.muted ? '🔕' : ''} `;
+      flag.textContent = `${r.pinned ? '📌' : ''}${r.muted ? '🔕' : ''}${r.remindAt ? '⏰' : ''} `;
       name.append(flag);
     }
     name.append(document.createTextNode(r.name));
@@ -233,6 +237,14 @@
       actButton('mute', '🔕', r.mutedChat ? 'Unmute this chat' : 'Mute this chat (no sound, no chip)', r.mutedChat)
     );
     li.append(dot, text, hover);
+    if (r.context && r.context.percent !== null) { // how full the context is, as a thin line under the text
+      const bar = document.createElement('div');
+      bar.className = `ctx${r.context.high ? ' high' : ''}`;
+      const fill = document.createElement('i');
+      fill.style.setProperty('--w', `${r.context.percent}%`);
+      bar.append(fill);
+      li.append(bar);
+    }
 
     if (r.state === 'done' || r.state === 'idle' || (r.state === 'question' && r.turnEndAsk)) {
       const x = actButton('x', '×', r.state === 'idle' ? 'Hide from the list until it does something' : 'Dismiss', false);
@@ -420,6 +432,11 @@
       optsOpen = false;
     }
 
+    const awayNote = document.getElementById('away-note');
+    awayNote.hidden = !state.awayNote;
+    awayNote.textContent = state.awayNote || '';
+    awayNote.title = state.awayNote || '';
+
     const view = PetView.buildView(state.sessions, state.prefs, query);
     const today = state.look && state.look.streak && state.finishedToday > 0 ? `✓ ${state.finishedToday} today` : '';
     const snoozed = state.snoozeUntil > 0 ? `snoozed until ${new Date(state.snoozeUntil).toTimeString().slice(0, 5)}` : '';
@@ -438,7 +455,7 @@
     const flat = state.prefs.groupBy === 'none';
     const sig = JSON.stringify([flat, view.items.map((i) => (i.type === 'group'
       ? [i.key, i.label, i.count, i.state, i.late, i.muted, i.collapsed]
-      : [i.id, i.name, i.state, i.jumpable, i.terminal, i.overdue, i.muted, i.pinned, i.mutedChat, i.folder, i.tokens, i.depth, i.childCount, i.since && (i.overdue ? Math.floor((Date.now() - i.since) / 60000) : ago(i.since))]))]);
+      : [i.id, i.name, i.state, i.jumpable, i.terminal, i.overdue, i.muted, i.remindAt, i.pinned, i.mutedChat, i.folder, i.tokens, i.context && [i.context.percent, i.context.percent === null ? i.context.tokens : 0], i.depth, i.childCount, i.since && (i.overdue ? Math.floor((Date.now() - i.since) / 60000) : ago(i.since))]))]);
     if (sig !== listSig) {
       listSig = sig;
       const keep = focusedKey();
@@ -578,9 +595,45 @@
 
   // ---------- sound ----------
   // The tunes live in sounds.js; main.js sends {pack, volume} along, or nothing at all while muted or in quiet hours.
+  // Your own files (custom-sounds.js) come as bytes and are kept decoded; one that cannot be decoded leaves the pack's tune in place.
+  const CUSTOM_MAX_S = 5;
+  let custom = {};
+  let customRun = 0;
+  async function loadCustom(files) {
+    const run = ++customRun;
+    const next = {};
+    const failed = [];
+    for (const [kind, bytes] of Object.entries(files || {})) {
+      try {
+        audio = audio || new AudioContext();
+        next[kind] = await audio.decodeAudioData(new Uint8Array(bytes).buffer);
+      } catch {
+        failed.push(kind);
+      }
+    }
+    if (run !== customRun) return; // you chose or removed one meanwhile: the newer run decides
+    custom = next;
+    window.pet.customSoundState({ failed });
+  }
+  function playCustom(buffer, volume) {
+    const src = audio.createBufferSource();
+    const g = audio.createGain();
+    const t = audio.currentTime;
+    const len = Math.min(buffer.duration, CUSTOM_MAX_S);
+    const loud = 0.6 * (Math.max(0, Math.min(100, Number(volume))) / 100);
+    src.buffer = buffer;
+    g.gain.setValueAtTime(loud, t);
+    if (buffer.duration > CUSTOM_MAX_S) { // fade out instead of a hard cut
+      g.gain.setValueAtTime(loud, t + len - 0.4);
+      g.gain.linearRampToValueAtTime(0, t + len);
+    }
+    src.connect(g).connect(audio.destination);
+    src.start(t, 0, len);
+  }
   function playSound(kind, cfg) {
     try {
       audio = audio || new AudioContext();
+      if (custom[kind] && !(cfg && cfg.packOnly)) return playCustom(custom[kind], cfg ? cfg.volume : 100);
       const t0 = audio.currentTime;
       for (const n of PetSounds.plan(cfg && cfg.pack, kind, cfg && cfg.volume)) {
         const o = audio.createOscillator();
@@ -741,7 +794,8 @@
   }
 
   window.pet.onState(render);
-  window.pet.onAlert((a) => playSound(PetSounds.topKind(a.states), a.sound));
+  if (ROLE === 'pet') window.pet.onCustomSounds(loadCustom);
+  window.pet.onAlert((a) => playSound((a.sound && a.sound.kind) || PetSounds.topKind(a.states), a.sound));
   window.pet.onCelebrate((c) => {
     celebrate(c.count);
     if (c.sound) playSound('celebrate', c.sound);

@@ -2,6 +2,8 @@
 // How the pet notifies you, kept in pet-settings.json (settings.notify): toasts, repeat reminders, auto-hide and snooze.
 // Pure (no Electron, no I/O): validates whatever is loaded or sent, and holds the decisions main.js acts on, so they can be unit tested.
 
+const { AWAY } = require('./away');
+
 const TOAST = [
   { id: 'away', label: 'When the pet is not visible' },
   { id: 'always', label: 'Always' },
@@ -34,6 +36,12 @@ const NESTED = [
 // only passes the news on. Kept short so a turn you start yourself right after hearing the chime still alerts.
 const RELAY_WINDOW_MS = 15_000;
 
+// What to do with "finished" while other chats still work (all-done.js).
+const ALL_DONE = [
+  { id: 'off', label: 'Off' },
+  { id: 'last', label: 'One alert when the last chat finishes' },
+];
+
 const MAX_SNOOZE_MS = 24 * 3600_000;
 const HIDE_GRACE_MS = 4000; // a pet that no longer needs to be seen stays this long, so it does not flicker
 const SLIDE_MS = 200;
@@ -45,7 +53,7 @@ const KINDS = [
   { id: 'done', label: 'A chat has finished' },
 ];
 
-const DEFAULTS = { toast: 'away', toastKinds: { question: true, approval: true, done: true }, remindMin: 0, autoHide: 'off', nested: 'child', snoozeUntil: 0 };
+const DEFAULTS = { toast: 'away', toastKinds: { question: true, approval: true, done: true }, remindMin: 0, autoHide: 'off', nested: 'child', awayMin: 0, allDone: 'off', snoozeUntil: 0 };
 
 function choices() {
   return {
@@ -53,6 +61,8 @@ function choices() {
     remindMin: REMIND.map((r) => r.min),
     autoHide: AUTO_HIDE.map((a) => a.id),
     nested: NESTED.map((n) => n.id),
+    awayMin: AWAY.map((a) => a.min),
+    allDone: ALL_DONE.map((a) => a.id),
   };
 }
 
@@ -187,5 +197,5 @@ function clock(ms) {
 module.exports = {
   DEFAULTS, TOAST, KINDS, REMIND, AUTO_HIDE, SNOOZE, MAX_SNOOZE_MS, HIDE_GRACE_MS, SLIDE_MS,
   choices, sanitize, merge, sanitizeSnooze, isSnoozed, snoozeEnd,
-  NESTED, RELAY_WINDOW_MS, nestedAlertDecision, shouldToast, filterFocused, needsPet, hideReason, HIDE_REASONS, nextHold, autoHideDecision, edgeStart, slideAt, clock,
+  AWAY, ALL_DONE, NESTED, RELAY_WINDOW_MS, nestedAlertDecision, shouldToast, filterFocused, needsPet, hideReason, HIDE_REASONS, nextHold, autoHideDecision, edgeStart, slideAt, clock,
 };

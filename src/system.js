@@ -2,7 +2,10 @@
 // How the pet fits into the computer, kept in pet-settings.json (settings.system): starting with Windows, following Claude Desktop,
 // and whether the first-run question about the Claude Code hooks has been asked. Pure: validates whatever is loaded or sent.
 
+const { HOTKEYS } = require('./hotkey');
+
 const DEFAULTS = {
+  hotkey: 'off', // the global shortcut to the next chat that needs you (hotkey.js)
   setupAsked: false, // the first-run dialog has been shown (whatever was answered): it never nags twice
   login: false, // start with Windows
   followClaude: false, // hide while Claude Desktop is not running, show again when it is
@@ -11,13 +14,14 @@ const DEFAULTS = {
   watchChat: false, // also notice the Chat tab of Claude Desktop (no hooks there: its Stop button is watched through UI Automation)
 };
 
-const KEYS = Object.keys(DEFAULTS);
+const KEYS = Object.keys(DEFAULTS).filter((k) => typeof DEFAULTS[k] === 'boolean');
 
 /** Returns the settings with every field valid; unknown keys are dropped. */
 function sanitize(input, base = DEFAULTS) {
   const src = input && typeof input === 'object' ? input : {};
   const out = {};
   for (const key of KEYS) out[key] = typeof src[key] === 'boolean' ? src[key] : base[key];
+  out.hotkey = HOTKEYS.some((h) => h.id === src.hotkey) ? src.hotkey : base.hotkey;
   return out;
 }
 

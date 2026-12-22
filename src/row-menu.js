@@ -2,6 +2,16 @@
 // The right-click menu of a chat row, as data: which items there are, what they say and whether they apply.
 // Pure (no Electron), so it can be unit tested; main.js turns the ids into actions.
 const PetArt = require('./renderer/pets');
+const { LATER, ATTENTION } = require('./state');
+const { clock } = require('./notify');
+
+/** "Remind me later" for a chat that finished or waits for you: ids like 'later:15', and 'later:0' to bring it back now. */
+function laterMenu(info) {
+  if (!ATTENTION.has(info.state)) return [];
+  const submenu = LATER.map((l) => ({ id: `later:${l.min}`, label: l.label }));
+  if (info.remindAt) submenu.push({ type: 'separator' }, { id: 'later:0', label: 'Do not wait, show it now' });
+  return [{ label: info.remindAt ? `Reminds you at ${clock(info.remindAt)}` : 'Remind me later', submenu }];
+}
 
 /**
  * info: what store.infoOf() says about the chat ({sessionId, cwd, hostSessionId, focusable, entrypoint});
@@ -14,6 +24,7 @@ function rowMenuTemplate(info, prefs, projectPet) {
     // a Chat tab conversation: nothing to copy or open, only what the pet itself can do with it
     return [
       { id: 'open', label: 'Bring Claude forward' },
+      ...laterMenu(info),
       { type: 'separator' },
       { id: 'pin', label: (p.pinned || []).includes(info.sessionId) ? 'Unpin' : 'Pin to the top' },
       { id: 'mute', label: (p.mutedChats || []).includes(info.sessionId) ? 'Unmute this chat' : 'Mute this chat' },
@@ -22,6 +33,7 @@ function rowMenuTemplate(info, prefs, projectPet) {
   const items = [];
   if (info.hostSessionId) items.push({ id: 'open', label: 'Open in Claude' });
   if (info.focusable) items.push({ id: 'focus', label: String(info.entrypoint || '').includes('vscode') ? 'Bring VS Code forward' : 'Bring its terminal forward' });
+  items.push(...laterMenu(info));
   if (items.length) items.push({ type: 'separator' });
   items.push({ id: 'copy-id', label: 'Copy session id' });
   if (info.cwd) {

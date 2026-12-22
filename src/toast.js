@@ -6,14 +6,10 @@ const { Notification } = require('electron');
 const BODY = { done: 'Finished', question: 'Asked a question', approval: 'Needs approval', overdue: 'Still waiting for you' };
 const live = new Set(); // a Notification that is not referenced can be garbage collected before its click arrives
 
-/**
- * Shows a toast for one chat. `onClick` runs when the toast is clicked. Returns true when it was shown.
- * Toasts are silent: the pet already plays its own sound.
- */
-function showToast({ name, folder, state }, onClick, onShown) {
+/** Shows a toast about several chats at once (you are back, or everything is finished). */
+function showNotice({ title, body, stay }, onClick, onShown) {
   if (!Notification.isSupported()) return false;
-  const body = [BODY[state] || 'Needs you', folder && folder !== name ? folder : ''].filter(Boolean).join(' · ');
-  const n = new Notification({ title: name || '(untitled)', body, silent: true, timeoutType: state === 'done' ? 'default' : 'never' });
+  const n = new Notification({ title, body, silent: true, timeoutType: stay ? 'never' : 'default' });
   live.add(n);
   const release = () => live.delete(n);
   n.on('show', () => onShown && onShown());
@@ -27,4 +23,13 @@ function showToast({ name, folder, state }, onClick, onShown) {
   return true;
 }
 
-module.exports = { showToast };
+/**
+ * Shows a toast for one chat. `onClick` runs when the toast is clicked. Returns true when it was shown.
+ * Toasts are silent: the pet already plays its own sound.
+ */
+function showToast({ name, folder, state }, onClick, onShown) {
+  const body = [BODY[state] || 'Needs you', folder && folder !== name ? folder : ''].filter(Boolean).join(' · ');
+  return showNotice({ title: name || '(untitled)', body, stay: state !== 'done' }, onClick, onShown);
+}
+
+module.exports = { showToast, showNotice };

@@ -42,13 +42,78 @@
   tabButtons.forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
   // ---------- today's numbers ----------
-  /** A length of time for the Today tab: `-` for none, `40s`, `6m`, `1h 05m`. */
-  function lengthText(ms) {
-    const s = Math.round((ms || 0) / 1000);
-    if (s <= 0) return '-';
-    if (s < 60) return `${s}s`;
-    const m = Math.round(s / 60);
-    return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+  const { lengthText } = PetStats;
+  let metric = 'finished'; // what the chart shows (not saved)
+  let historySig = '';
+  function table(headers, rows) {
+    const t = el('table');
+    const head = el('tr');
+    for (const h of headers) head.append(el('th', '', h));
+    t.append(head);
+    for (const cells of rows) {
+      const tr = el('tr');
+      for (const c of cells) {
+        const td = el('td', '', typeof c === 'object' ? c.text : c);
+        if (typeof c === 'object') td.title = c.title;
+        tr.append(td);
+      }
+      t.append(tr);
+    }
+    return t;
+  }
+  function renderHistory(h) {
+    if (!h) return;
+    const sig = JSON.stringify([metric, h]);
+    if (sig === historySig) return; // the state comes in often: a rebuilt chart would lose its tooltip
+    historySig = sig;
+    setChecked(metricButtons, (b) => b.dataset.value === metric);
+    const c = PetStats.chart(h.days, metric);
+    const box = $('chart');
+    box.textContent = '';
+    const plot = el('div', 'plot');
+    plot.setAttribute('role', 'group');
+    plot.setAttribute('aria-label', `${c.label} per day, last 30 days`);
+    for (const t of c.ticks) {
+      const g = el('div', 'grid');
+      g.style.setProperty('bottom', `${t.at}%`);
+      if (!c.empty) g.append(el('span', '', t.text));
+      plot.append(g);
+    }
+    const tip = el('div', 'tip');
+    tip.hidden = true;
+    for (const b of c.bars) {
+      const d = el('div', 'day');
+      d.tabIndex = 0;
+      d.setAttribute('role', 'img');
+      d.setAttribute('aria-label', `${b.date}: ${b.text}`);
+      const bar = el('i');
+      bar.style.setProperty('--h', `${b.percent}%`);
+      bar.style.setProperty('--min', b.percent > 0 ? '2px' : '0'); // a day with something in it never looks empty
+      d.append(bar);
+      if (b.showDate) d.append(el('em', '', b.date));
+      const show = () => {
+        tip.textContent = `${b.date} · ${b.text}`;
+        tip.hidden = false;
+        const half = tip.offsetWidth / 2;
+        tip.style.setProperty('left', `${Math.max(half, Math.min(plot.clientWidth - half, d.offsetLeft + d.offsetWidth / 2))}px`);
+      };
+      const hide = () => { tip.hidden = true; };
+      d.addEventListener('mouseenter', show);
+      d.addEventListener('mouseleave', hide);
+      d.addEventListener('focus', show);
+      d.addEventListener('blur', hide);
+      plot.append(d);
+    }
+    plot.append(tip);
+    if (c.empty) plot.append(el('p', 'none', 'Nothing in these 30 days yet.'));
+    box.append(plot);
+    const cells = (n) => [String(n.finished), String(n.waits), lengthText(n.waitMs), lengthText(n.workMs)];
+    const heads = ['Finished', 'Waits', 'Waiting on you', 'Claude working'];
+    $('days-table').textContent = '';
+    $('days-table').append(table(['Day', ...heads], [...h.days].reverse().map((d) => [PetStats.dayText(d.day), ...cells(d)])));
+    $('projects-table').textContent = '';
+    $('projects-table').append(h.projects.length ? table(['Project', ...heads], h.projects.map((p) => [{ text: p.label, title: p.key || 'Chats without a folder' }, ...cells(p)])) : el('p', 'hint', 'No project has numbers yet.'));
+    $('history-clear').disabled = c.empty && !h.projects.length && h.days.every((d) => !d.finished && !d.waits && !d.workMs);
   }
   // the projects that have their own pet, each with a button to give them the usual one back
   let projectSig = '';
@@ -175,7 +240,7 @@
     parent.append(b);
     return b;
   }
-  const accButtons = PetArt.ACCESSORY_ORDER.map((id) => tile($('accessories'), PetArt.ACCESSORIES[id].label, PetArt.ACCESSORIES[id].art, '-30 -44 60 54', () => pick({ accessory: id }), { accessory: id }));
+  const accButtons = PetArt.ACCESSORY_ORDER.map((id) => tile($('accessories'), PetArt.ACCESSORIES[id].label, PetArt.ACCESSORIES[id].art, PetArt.ACCESSORIES[id].box || '-30 -44 60 54', () => pick({ accessory: id }), { accessory: id }));
   const stacheButtons = PetArt.MUSTACHE_ORDER.map((id) => tile($('mustaches'), PetArt.MUSTACHES[id].label, PetArt.MUSTACHES[id].art, '-28 -12 56 24', () => pick({ mustache: id }), { mustache: id }));
 
   // sound packs: the pack itself, and three small buttons to hear its finished, question and approval sounds
@@ -204,6 +269,68 @@
     return row;
   });
 
+  // your own sound files: choose one, hear it, or go back to the sound of the pack
+  const OWN_KINDS = [['done', 'Finished'], ['question', 'Question'], ['approval', 'Approval'], ['overdue', 'Waiting too long'], ['celebrate', 'Celebration']];
+  const ownRows = OWN_KINDS.map(([kind, label]) => {
+    const row = el('div', 'own-sound');
+    row.dataset.kind = kind;
+    const file = el('span', 'file');
+    const acts = el('div', 'seg');
+    const button = (text, title, onClick) => {
+      const b = el('button', '', text);
+      b.type = 'button';
+      b.title = title;
+      b.setAttribute('aria-label', `${label}: ${title.toLowerCase()}`);
+      b.addEventListener('click', onClick);
+      acts.append(b);
+      return b;
+    };
+    button('▶', 'Hear it', () => window.pet.previewSound({ custom: true, pack: st && st.look.pack, volume: st && st.look.volume, kind }));
+    button('Choose...', 'Choose a sound file', () => window.pet.chooseSound(kind));
+    const reset = button('Use the pack', 'Use the sound of the pack again', () => window.pet.removeSound(kind));
+    row.append(el('span', '', label), file, acts);
+    $('own-sounds').append(row);
+    return { kind, file, reset };
+  });
+  function renderOwnSounds(s) {
+    if (!s) return;
+    $('sounds-note').hidden = !s.note;
+    $('sounds-note').textContent = s.note;
+    for (const { kind, file, reset } of ownRows) {
+      const bad = s.failed.includes(kind);
+      file.className = `file${bad ? ' bad' : ''}`;
+      file.textContent = !s.files[kind] ? 'Sound of the pack' : bad ? `${s.files[kind]} cannot be played, the pack's sound is used` : s.files[kind];
+      file.title = file.textContent;
+      reset.disabled = !s.files[kind];
+      reset.hidden = !s.files[kind];
+    }
+  }
+  $('diag-copy').addEventListener('click', async () => {
+    const b = $('diag-copy');
+    try {
+      $('diag-text').textContent = await window.pet.copyDiagnostics();
+      $('diag-text').hidden = false;
+      b.textContent = 'Copied';
+    } catch {
+      b.textContent = 'Could not copy';
+    }
+    window.setTimeout(() => { b.textContent = 'Copy diagnostics'; }, 2500);
+  });
+  $('seasonal').addEventListener('change', (e) => pick({ seasonal: e.target.checked }));
+  /** Rewards that are still locked cannot be picked; the tooltip says how to get them. */
+  function renderRewards(r) {
+    if (!r) return;
+    $('rewards-text').textContent = r.text;
+    for (const b of [...accButtons, ...skinButtons]) {
+      const id = b.dataset.accessory || b.dataset.skin;
+      const why = r.locked[id];
+      const label = b.dataset.accessory ? PetArt.ACCESSORIES[id].label : PetArt.SKINS[id].label;
+      b.disabled = Boolean(why);
+      b.title = why || label;
+      b.setAttribute('aria-label', why || label);
+    }
+  }
+
   /** A row of pill buttons, one of which is selected. */
   function segmented(container, items, onPick) {
     container.textContent = '';
@@ -221,6 +348,19 @@
     pick({ volume: v });
     window.pet.previewSound({ pack: st && st.look.pack, volume: v, kind: 'done' });
   });
+  const metricButtons = segmented($('metric'), PetStats.METRIC_ORDER.map((id) => [id, PetStats.METRICS[id].label]), (id) => { metric = id; render(); });
+  $('history').addEventListener('change', (e) => pick({ history: e.target.checked }));
+  let clearTimer = 0; // the button asks once more before it clears anything
+  $('history-clear').addEventListener('click', () => {
+    const b = $('history-clear');
+    const sure = clearTimer !== 0;
+    window.clearTimeout(clearTimer);
+    clearTimer = 0;
+    b.textContent = sure ? 'Clear history' : 'Click again to clear all 30 days';
+    if (sure) return window.pet.clearHistory();
+    clearTimer = window.setTimeout(() => { clearTimer = 0; b.textContent = 'Clear history'; }, 4000);
+  });
+  let contextButtons = [];
   const temperButtons = segmented($('temper'), PetMood.TEMPER_ORDER.map((id) => [id, PetMood.TEMPERS[id].label]), (id) => pick({ temper: id }));
   let quietButtons = [];
   let patienceButtons = [];
@@ -228,6 +368,7 @@
   let opacityButtons = [];
   let snapButtons = [];
   let monitorButtons = [];
+  let hotkeyButtons = [];
   $('login').addEventListener('change', (e) => window.pet.setSystem({ login: e.target.checked }));
   $('follow-claude').addEventListener('change', (e) => window.pet.setSystem({ followClaude: e.target.checked }));
   $('watch-chat').addEventListener('change', (e) => window.pet.setSystem({ watchChat: e.target.checked }));
@@ -242,6 +383,7 @@
   $('version-go').addEventListener('click', () => { const v = $('version-pick').value; if (v) window.pet.chooseVersion(v); });
   $('update-go').addEventListener('click', () => window.pet.updateAction($('update-go').dataset.action));
   $('fullscreen').addEventListener('change', (e) => place({ fullscreen: e.target.checked }));
+  $('toss').addEventListener('change', (e) => place({ toss: e.target.checked }));
   $('click-through').addEventListener('change', (e) => place({ clickThrough: e.target.checked }));
   /** Placement changes go to their own message; shown at once, confirmed by the state that comes back. */
   function place(patch) {
@@ -251,7 +393,7 @@
     }
     window.pet.setPlace(patch);
   }
-  const notifyRows = { snooze: [], toast: [], remind: [], autohide: [], nested: [] };
+  const notifyRows = { snooze: [], toast: [], remind: [], autohide: [], nested: [], away: [], allDone: [] };
   let kindBoxes = [];
 
   $('muted').addEventListener('change', (e) => window.pet.setBehaviour({ muted: e.target.checked }));
@@ -325,6 +467,7 @@
       setChecked(monitorButtons, (b) => b.dataset.value === st.place.monitor);
       $('fullscreen').checked = st.place.fullscreen;
       $('click-through').checked = st.place.clickThrough;
+      $('toss').checked = st.place.toss;
     }
     if (st.patience && patienceButtons.length !== st.patience.length) patienceButtons = segmented($('patience'), st.patience.map((p) => [p.min, p.label]), (min) => window.pet.setBehaviour({ impatientMin: min }));
     setChecked(patienceButtons, (b) => b.dataset.value === String(st.impatientMin));
@@ -337,6 +480,13 @@
     $('mood-memory').disabled = temper !== 'calm'; // only a calm pet follows the clock
     renderProjectPets(st.projectPets || []);
     renderToday(st.daily);
+    renderHistory(st.history);
+    renderRewards(st.rewards);
+    renderOwnSounds(st.sounds);
+    $('seasonal').checked = look.seasonal;
+    $('history').checked = look.history;
+    if (st.contextModes && !contextButtons.length) contextButtons = segmented($('context'), st.contextModes.map((m) => [m.id, m.label]), (id) => pick({ context: id }));
+    setChecked(contextButtons, (b) => b.dataset.value === look.context);
 
     const nt = st.notify;
     const ch = st.notifyChoices;
@@ -346,6 +496,8 @@
         notifyRows.toast = segmented($('toast'), ch.toast.map((x) => [x.id, x.label]), (id) => window.pet.setNotify({ toast: id }));
         notifyRows.remind = segmented($('remind'), ch.remind.map((x) => [x.min, x.label]), (min) => window.pet.setNotify({ remindMin: min }));
         notifyRows.autohide = segmented($('autohide'), ch.autoHide.map((x) => [x.id, x.label]), (id) => window.pet.setNotify({ autoHide: id }));
+        notifyRows.away = segmented($('away'), ch.away.map((x) => [x.min, x.label]), (min) => window.pet.setNotify({ awayMin: min }));
+        notifyRows.allDone = segmented($('all-done'), ch.allDone.map((x) => [x.id, x.label]), (id) => window.pet.setNotify({ allDone: id }));
         notifyRows.nested = segmented($('nested'), ch.nested.map((x) => [x.id, x.label]), (id) => window.pet.setNotify({ nested: id }));
       }
       if (!kindBoxes.length) {
@@ -372,6 +524,8 @@
       setChecked(notifyRows.remind, (b) => b.dataset.value === String(nt.remindMin));
       setChecked(notifyRows.autohide, (b) => b.dataset.value === nt.autoHide);
       setChecked(notifyRows.nested, (b) => b.dataset.value === nt.nested);
+      setChecked(notifyRows.away, (b) => b.dataset.value === String(nt.awayMin));
+      setChecked(notifyRows.allDone, (b) => b.dataset.value === nt.allDone);
       const note = $('snooze-note');
       note.hidden = !on;
       if (on) {
@@ -393,6 +547,10 @@
     jn.hidden = !(jump && JUMP_NOTES[jump.status]);
     if (!jn.hidden) jn.textContent = `${JUMP_NOTES[jump.status]}${jump.version ? ` (Claude ${jump.version}${jump.okVersion && jump.okVersion !== jump.version ? `, last worked with ${jump.okVersion}` : ''})` : ''}`;
     if (!sys) return;
+    if (!hotkeyButtons.length) hotkeyButtons = segmented($('hotkey'), sys.hotkeys.map((x) => [x.id, x.label]), (id) => window.pet.setSystem({ hotkey: id }));
+    setChecked(hotkeyButtons, (b) => b.dataset.value === sys.hotkey);
+    $('hotkey-note').hidden = !sys.hotkeyFailed;
+    $('hotkey-note').textContent = 'Another program already uses this shortcut, so it does not work here. Pick another one.';
     const h = sys.hooks;
     const hs = $('hooks-state');
     hs.className = h.complete ? 'status' : 'status warn';
