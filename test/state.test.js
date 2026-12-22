@@ -11,6 +11,12 @@ function clock(start = 1_000_000) {
   return c;
 }
 
+/** The lengths alone; the project they belong to has its own test (history.test.js). */
+const lengths = (st) => {
+  const t = st.takeTimes();
+  return { waits: t.waits.map((x) => x.ms), work: t.work.map((x) => x.ms) };
+};
+
 test('nextState maps the hook events', () => {
   assert.equal(nextState({ hook_event_name: 'UserPromptSubmit' }, 'done'), 'working');
   assert.equal(nextState({ hook_event_name: 'Stop' }, 'working'), 'done');
@@ -457,7 +463,7 @@ test('waits on you and work are timed for the daily summary', () => {
   st.applyHook(hook('PostToolUse', { tool_name: 'Bash' }));
   c.advance(10_000); // working again
   st.applyHook(hook('Stop'));
-  assert.deepEqual(st.takeTimes(), { waits: [30_000], work: [70_000] });
+  assert.deepEqual(lengths(st), { waits: [30_000], work: [70_000] });
   assert.deepEqual(st.takeTimes(), { waits: [], work: [] }); // taken once
 });
 
@@ -468,7 +474,7 @@ test('a wait that never ends in a resume is not recorded, and muted chats never 
   st.applyHook(hook('PreToolUse', { tool_name: 'AskUserQuestion' }));
   c.advance(60 * 60_000);
   st.applyHook(hook('Stop')); // the question was cancelled and the chat finished
-  const ended = st.takeTimes();
+  const ended = lengths(st);
   assert.deepEqual(ended.waits, []);
   assert.deepEqual(ended.work, [0]); // the abandoned hour is not counted as work either
 
@@ -480,7 +486,7 @@ test('a wait that never ends in a resume is not recorded, and muted chats never 
   assert.deepEqual(st.takeTimes().waits, []); // muted: not counted as waiting
   c.advance(5_000);
   st.applyHook(hook('Stop'));
-  assert.deepEqual(st.takeTimes().work, [5_000]); // but the wait is still taken off the work
+  assert.deepEqual(lengths(st).work, [5_000]); // but the wait is still taken off the work
 });
 
 test('dismissing a finished chat does not count as work', () => {
@@ -522,7 +528,7 @@ test('a question that turns into an approval is one wait', () => {
   st.applyHook(hook('PermissionRequest', { tool_name: 'Bash' }));
   c.advance(10_000);
   st.applyHook(hook('PostToolUse', { tool_name: 'Bash' }));
-  assert.deepEqual(st.takeTimes().waits, [30_000]);
+  assert.deepEqual(lengths(st).waits, [30_000]);
 });
 
 // ---- interrupted chats (Esc fires no Stop) ----
@@ -607,7 +613,7 @@ test('an interrupted turn counts its work up to the moment it went idle, not up 
   c.advance(6_000);
   st.syncRegistry([{ sessionId: SID, name: 'x', status: 'idle', statusUpdatedAt: idleAt }]);
   assert.equal(st.snapshot().mood, 'idle');
-  assert.deepEqual(st.takeTimes().work, [10_000]);
+  assert.deepEqual(lengths(st).work, [10_000]);
 });
 
 test('activityOf gives a coarse category and never the tool name', () => {

@@ -18,7 +18,7 @@
       <button type="button" role="tab" id="tab-btn-behaviour" data-tab="behaviour" aria-selected="false" aria-controls="tab-behaviour">Behaviour</button>
       <button type="button" role="tab" id="tab-btn-window" data-tab="window" aria-selected="false" aria-controls="tab-window">Window</button>
       <button type="button" role="tab" id="tab-btn-system" data-tab="system" aria-selected="false" aria-controls="tab-system">System</button>
-      <button type="button" role="tab" id="tab-btn-today" data-tab="today" aria-selected="false" aria-controls="tab-today">Today</button>
+      <button type="button" role="tab" id="tab-btn-today" data-tab="today" aria-selected="false" aria-controls="tab-today">Stats</button>
     </nav>
   </header>
 
@@ -132,6 +132,10 @@
         <p class="hint">A small counter in the header of the chat list. Only the date and the number are saved.</p>
         <label class="switch"><input type="checkbox" id="streak"><span class="track"></span><span class="label">Show <b id="today">0</b> finished today</span></label>
 
+        <h2>Context per chat</h2>
+        <p class="hint">How full each chat's context is, as a percentage and a thin line on its row; amber above 80%. The size is that of the chat's model. If your plan uses another size, pick it here. An unknown model shows its tokens only.</p>
+        <div id="context" class="seg" role="radiogroup" aria-label="Context per chat"></div>
+
         <h2>Tokens per chat</h2>
         <p class="hint">A token count on each row, read from the chat's own transcript file. Each line is read in memory only to pick out its id and four counters; the text is dropped at once and never stored or logged.</p>
         <label class="switch"><input type="checkbox" id="show-tokens"><span class="track"></span><span class="label">Show tokens on each row</span></label>
@@ -210,7 +214,7 @@
     <section id="tab-today" class="tab" role="tabpanel" aria-labelledby="tab-btn-today" hidden>
       <div class="col-form">
         <h2>Today</h2>
-        <p class="hint">Kept on this computer: only the date and these numbers are saved, never a chat name. It starts again at midnight.</p>
+        <p class="hint">These numbers start again at midnight.</p>
         <dl id="today-stats" class="stats">
           <div><dt>Chats finished</dt><dd id="st-finished">0</dd></div>
           <div><dt>Times a chat waited on you</dt><dd id="st-waits">0</dd></div>
@@ -219,6 +223,19 @@
           <div><dt>Time Claude spent working</dt><dd id="st-work">-</dd></div>
         </dl>
         <p class="hint">A wait counts once the chat runs again. Waits longer than 4 hours are skipped: that is a chat you walked away from.</p>
+
+        <h2>Last 30 days</h2>
+        <div id="metric" class="seg" role="radiogroup" aria-label="What the chart shows"></div>
+        <div id="chart" class="chart"></div>
+        <details class="table"><summary>Show the days as a table</summary><div id="days-table"></div></details>
+
+        <h2>Per project</h2>
+        <div id="projects-table" class="table"></div>
+
+        <h2>Keep history</h2>
+        <p class="hint">Kept on this computer only: per day the numbers above and the folder of each project, never a chat name. Days older than 30 are dropped.</p>
+        <label class="switch"><input type="checkbox" id="history"><span class="track"></span><span class="label">Keep 30 days of numbers</span></label>
+        <div class="actions gap"><button type="button" id="history-clear" class="btn">Clear history</button></div>
       </div>
     </section>
   </main>
@@ -226,6 +243,7 @@
   <script src="pets.js"></script>
   <script src="mood.js"></script>
   <script src="sounds.js"></script>
+  <script src="stats.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

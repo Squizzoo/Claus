@@ -30,6 +30,8 @@ const wslLib = require('./wsl');
 const { createChatWatcher } = require('./chat-watch');
 const { showToast, showNotice } = require('./toast');
 const hotkeyLib = require('./hotkey');
+const contextLib = require('./context');
+const historyLib = require('./history');
 const { createAway } = require('./away');
 const { createAllDone } = require('./all-done');
 const { createTranscriptReader } = require('./transcript');
@@ -99,6 +101,7 @@ function loadSettings() {
   jumpHealth = settings.jumpHealth;
   settings.streak = celebrateLib.sanitizeStreak(settings.streak);
   settings.daily = dailyLib.sanitize(settings.daily);
+  settings.history = Array.isArray(settings.history) ? historyLib.sanitize(settings.history) : historyLib.seed(settings.streak, settings.daily); // first run after an update
   Object.assign(settings, lookLib.sanitizeBehaviour(settings, lookLib.BEHAVIOUR_DEFAULTS));
   applyPrefs();
 }
@@ -269,16 +272,26 @@ const todaySummary = () => dailyLib.summary(settings.daily, celebrateLib.finishe
 /** A length for the tray: `6m`, `1h 05m`. */
 const clockLength = (ms) => (ms < 60_000 ? PetView.formatDuration(ms) :PetView.formatDuration(Math.floor(ms / 60_000) * 60_000).replace(/ \d\d?s$/, ''));
 /** Counts the chats that just finished (the day counter) and says how many finished together, if that is a celebration. */
+function keep(event, date) {
+  if (settings.look.history) settings.history = historyLib.add(settings.history, event, date);
+}
 function collectFinished() {
   let together = 0;
   const finished = store.takeFinished();
   for (const e of finished) {
     settings.streak = celebrateLib.bumpStreak(settings.streak, new Date(e.at));
+    keep({ project: e.project, finished: 1 }, new Date(e.at));
     if (!e.muted) together = Math.max(together, celebrator.record(e.at));
   }
   const times = store.takeTimes();
-  for (const ms of times.waits) settings.daily = dailyLib.recordWait(settings.daily, ms, new Date());
-  for (const ms of times.work) settings.daily = dailyLib.recordWork(settings.daily, ms, new Date());
+  for (const { ms, project } of times.waits) {
+    settings.daily = dailyLib.recordWait(settings.daily, ms, new Date());
+    keep({ project, waitMs: ms }, new Date());
+  }
+  for (const { ms, project } of times.work) {
+    settings.daily = dailyLib.recordWork(settings.daily, ms, new Date());
+    keep({ project, workMs: ms }, new Date());
+  }
   if (finished.length || times.waits.length || times.work.length) {
     saveSettings();
     rebuildTray(); // the tray shows today's numbers
@@ -363,6 +376,7 @@ function push(opts = {}) {
   store.takeActivity(); // this push shows it
   const together = collectFinished();
   const base = store.snapshot();
+  for (const s of base.sessions) s.context = contextLib.gauge(s.context, settings.look.context); // what the row shows; the model id stays here
   const snap = {
     ...base,
     muted: settings.muted,
@@ -404,6 +418,7 @@ function refreshTokens(only) {
     for (const id of ids) {
       if (await transcripts.refresh(id)) {
         changed = store.setUsage(id, transcripts.totals(id)) || changed;
+        changed = store.setContext(id, transcripts.context(id)) || changed;
         changed = store.setChildren(id, transcripts.children(id)) || changed; // which chats this one started, for the nested rows and the alert filter
       }
     }
@@ -1149,6 +1164,8 @@ function settingsSnapshot() {
     muted: settings.muted,
     impatientMin: settings.impatientMin,
     finishedToday: celebrateLib.finishedToday(settings.streak, new Date()),
+    history: historyLib.report(settings.history, new Date()),
+    contextModes: contextLib.MODES,
     daily: todaySummary(),
     quietNow: lookLib.isQuiet(new Date(), settings.look.quiet),
     notify: { ...settings.notify, snoozeUntil: snoozed() ? settings.notify.snoozeUntil : 0 },
@@ -1264,6 +1281,11 @@ ipcMain.on('open-settings', () => {
   openSettings();
 });
 
+ipcMain.on('clear-history', () => { // the page asks twice before it sends this
+  settings.history = [];
+  saveSettings();
+  sendSettings();
+});
 ipcMain.on('drag-start', () => {
   if (slideTimer) { // caught in mid-flight: go on from where it really is, not from where it was heading
     const b = win.getBounds();

@@ -121,7 +121,7 @@ class SessionStore {
     this.mutedProjects = new Set();
     this.lastClear = null; // {at, items} of the last x / bulk clear, for undo
     this.viewing = null; // {hostId, reports}: the chat open in the foreground Claude window
-    this.times = { waits: [], work: [] }; // pending lengths in ms: waits on you that ended in a resume, and finished stretches of work
+    this.times = { waits: [], work: [] }; // pending {ms, project}: waits on you that ended in a resume, and finished stretches of work
     this.activity = false; // something moved "last active" without changing any state (a tool ran, the registry ticked)
   }
 
@@ -288,7 +288,7 @@ class SessionStore {
       s.turnWaitMs += now - s.since;
       s.pendingWaitMs += now - s.since;
     }
-    if (state === 'working' && s.pendingWaitMs > 0 && !this._isMuted(s)) this.times.waits.push(s.pendingWaitMs);
+    if (state === 'working' && s.pendingWaitMs > 0 && !this._isMuted(s)) this.times.waits.push({ ms: s.pendingWaitMs, project: projectKey(s.cwd) });
     if (!WAITING_ON_YOU.has(state)) s.pendingWaitMs = 0;
     // A turn ends when the chat finishes or goes idle: the time it spent working is the turn minus what it waited on you.
     if (endsTurn) {
@@ -296,7 +296,7 @@ class SessionStore {
       s.doneAt = now;
     }
     if (s.turnStart && (state === 'idle' || endsTurn)) {
-      this.times.work.push(Math.max(0, now - s.turnStart - s.turnWaitMs));
+      this.times.work.push({ ms: Math.max(0, now - s.turnStart - s.turnWaitMs), project: projectKey(s.cwd) });
     }
     s.state = state;
     if (state !== 'working') s.doing = '';
@@ -316,7 +316,7 @@ class SessionStore {
     s.hidden = false; // a hidden idle chat comes back as soon as it does anything
     // a question that ends the turn is tagged, so the nested filter can treat it like the done it replaces (main.js filterNestedAlerts)
     if (ATTENTION.has(state) && !this._isMuted(s)) this.alerts.push(state === 'question' && endsTurn ? { id: s.id, state, turnEnd: true } : { id: s.id, state });
-    if (endsTurn) this.finished.push({ id: s.id, muted: this._isMuted(s), at: this.now() });
+    if (endsTurn) this.finished.push({ id: s.id, muted: this._isMuted(s), at: this.now(), project: projectKey(s.cwd) });
     return true;
   }
 
@@ -414,6 +414,16 @@ class SessionStore {
     };
   }
 
+  /** How full the chat's context is ({tokens, model}, or null). True when that changed. */
+  setContext(id, context) {
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    const next = context || null;
+    if ((s.context ? `${s.context.tokens} ${s.context.model}` : '') === (next ? `${next.tokens} ${next.model}` : '')) return false;
+    s.context = next;
+    return true;
+  }
+
   setUsage(id, usage) {
     const s = this.sessions.get(id);
     if (!s) return false;
@@ -427,7 +437,7 @@ class SessionStore {
     return new Set(this.sessions.keys());
   }
 
-  /** The lengths (ms) of waits on you and of work that ended since the last call: {waits, work}. */
+  /** The waits on you and the stretches of work that ended since the last call: {waits, work}, each a list of {ms, project}. */
   takeTimes() {
     const t = this.times;
     this.times = { waits: [], work: [] };
@@ -762,6 +772,7 @@ class SessionStore {
         turnEndAsk: Boolean(s.turnEndAsk), // a question that ended the turn: the row's x clears it, like a finished chat
         muted: this._isMuted(s),
         remindAt: s.remindAt,
+        context: s.context || null,
         jumpable: Boolean(s.hostSessionId) || this._focusable(s) || s.source === 'chat', // clicking the row opens the chat, raises the window it runs in, or Claude Desktop
         terminal: !s.hostSessionId && this._focusable(s),
         chat: s.source === 'chat',

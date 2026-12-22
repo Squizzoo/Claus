@@ -4,6 +4,7 @@
 const PetArt = require('./renderer/pets');
 const PetSounds = require('./renderer/sounds');
 const PetMood = require('./renderer/mood');
+const { MODES } = require('./context');
 
 // Quiet hours: between `from` and `to` (hours, local time) the pet makes no sound. It still moves and shows chips.
 const QUIET = {
@@ -35,6 +36,8 @@ const DEFAULTS = {
   volume: PetSounds.DEFAULT_VOLUME,
   quiet: 'off',
   streak: true, // show "n finished today" in the list header
+  history: true, // keep 30 days of numbers for the Stats tab
+  context: 'auto', // how full a chat's context is: against the window of its model, a fixed window, or off (context.js)
   showTokens: true, // show a chat's token count on its row
   mood: true, // mood memory: a calm pet is sleepy late at night and perky in the morning
   temper: PetMood.DEFAULT_TEMPER, // how lively the pet is most of the time: sleepy | calm | playful | hyper
@@ -53,6 +56,8 @@ function choices() {
     volume: PetSounds.VOLUMES,
     quiet: QUIET_ORDER,
     streak: [true, false],
+    history: [true, false],
+    context: MODES.map((m) => m.id),
     showTokens: [true, false],
     mood: [true, false],
     temper: PetMood.TEMPER_ORDER,

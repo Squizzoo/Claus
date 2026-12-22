@@ -42,13 +42,78 @@
   tabButtons.forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
   // ---------- today's numbers ----------
-  /** A length of time for the Today tab: `-` for none, `40s`, `6m`, `1h 05m`. */
-  function lengthText(ms) {
-    const s = Math.round((ms || 0) / 1000);
-    if (s <= 0) return '-';
-    if (s < 60) return `${s}s`;
-    const m = Math.round(s / 60);
-    return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+  const { lengthText } = PetStats;
+  let metric = 'finished'; // what the chart shows (not saved)
+  let historySig = '';
+  function table(headers, rows) {
+    const t = el('table');
+    const head = el('tr');
+    for (const h of headers) head.append(el('th', '', h));
+    t.append(head);
+    for (const cells of rows) {
+      const tr = el('tr');
+      for (const c of cells) {
+        const td = el('td', '', typeof c === 'object' ? c.text : c);
+        if (typeof c === 'object') td.title = c.title;
+        tr.append(td);
+      }
+      t.append(tr);
+    }
+    return t;
+  }
+  function renderHistory(h) {
+    if (!h) return;
+    const sig = JSON.stringify([metric, h]);
+    if (sig === historySig) return; // the state comes in often: a rebuilt chart would lose its tooltip
+    historySig = sig;
+    setChecked(metricButtons, (b) => b.dataset.value === metric);
+    const c = PetStats.chart(h.days, metric);
+    const box = $('chart');
+    box.textContent = '';
+    const plot = el('div', 'plot');
+    plot.setAttribute('role', 'group');
+    plot.setAttribute('aria-label', `${c.label} per day, last 30 days`);
+    for (const t of c.ticks) {
+      const g = el('div', 'grid');
+      g.style.setProperty('bottom', `${t.at}%`);
+      if (!c.empty) g.append(el('span', '', t.text));
+      plot.append(g);
+    }
+    const tip = el('div', 'tip');
+    tip.hidden = true;
+    for (const b of c.bars) {
+      const d = el('div', 'day');
+      d.tabIndex = 0;
+      d.setAttribute('role', 'img');
+      d.setAttribute('aria-label', `${b.date}: ${b.text}`);
+      const bar = el('i');
+      bar.style.setProperty('--h', `${b.percent}%`);
+      bar.style.setProperty('--min', b.percent > 0 ? '2px' : '0'); // a day with something in it never looks empty
+      d.append(bar);
+      if (b.showDate) d.append(el('em', '', b.date));
+      const show = () => {
+        tip.textContent = `${b.date} · ${b.text}`;
+        tip.hidden = false;
+        const half = tip.offsetWidth / 2;
+        tip.style.setProperty('left', `${Math.max(half, Math.min(plot.clientWidth - half, d.offsetLeft + d.offsetWidth / 2))}px`);
+      };
+      const hide = () => { tip.hidden = true; };
+      d.addEventListener('mouseenter', show);
+      d.addEventListener('mouseleave', hide);
+      d.addEventListener('focus', show);
+      d.addEventListener('blur', hide);
+      plot.append(d);
+    }
+    plot.append(tip);
+    if (c.empty) plot.append(el('p', 'none', 'Nothing in these 30 days yet.'));
+    box.append(plot);
+    const cells = (n) => [String(n.finished), String(n.waits), lengthText(n.waitMs), lengthText(n.workMs)];
+    const heads = ['Finished', 'Waits', 'Waiting on you', 'Claude working'];
+    $('days-table').textContent = '';
+    $('days-table').append(table(['Day', ...heads], [...h.days].reverse().map((d) => [PetStats.dayText(d.day), ...cells(d)])));
+    $('projects-table').textContent = '';
+    $('projects-table').append(h.projects.length ? table(['Project', ...heads], h.projects.map((p) => [{ text: p.label, title: p.key || 'Chats without a folder' }, ...cells(p)])) : el('p', 'hint', 'No project has numbers yet.'));
+    $('history-clear').disabled = c.empty && !h.projects.length && h.days.every((d) => !d.finished && !d.waits && !d.workMs);
   }
   // the projects that have their own pet, each with a button to give them the usual one back
   let projectSig = '';
@@ -221,6 +286,19 @@
     pick({ volume: v });
     window.pet.previewSound({ pack: st && st.look.pack, volume: v, kind: 'done' });
   });
+  const metricButtons = segmented($('metric'), PetStats.METRIC_ORDER.map((id) => [id, PetStats.METRICS[id].label]), (id) => { metric = id; render(); });
+  $('history').addEventListener('change', (e) => pick({ history: e.target.checked }));
+  let clearTimer = 0; // the button asks once more before it clears anything
+  $('history-clear').addEventListener('click', () => {
+    const b = $('history-clear');
+    const sure = clearTimer !== 0;
+    window.clearTimeout(clearTimer);
+    clearTimer = 0;
+    b.textContent = sure ? 'Clear history' : 'Click again to clear all 30 days';
+    if (sure) return window.pet.clearHistory();
+    clearTimer = window.setTimeout(() => { clearTimer = 0; b.textContent = 'Clear history'; }, 4000);
+  });
+  let contextButtons = [];
   const temperButtons = segmented($('temper'), PetMood.TEMPER_ORDER.map((id) => [id, PetMood.TEMPERS[id].label]), (id) => pick({ temper: id }));
   let quietButtons = [];
   let patienceButtons = [];
@@ -340,6 +418,10 @@
     $('mood-memory').disabled = temper !== 'calm'; // only a calm pet follows the clock
     renderProjectPets(st.projectPets || []);
     renderToday(st.daily);
+    renderHistory(st.history);
+    $('history').checked = look.history;
+    if (st.contextModes && !contextButtons.length) contextButtons = segmented($('context'), st.contextModes.map((m) => [m.id, m.label]), (id) => pick({ context: id }));
+    setChecked(contextButtons, (b) => b.dataset.value === look.context);
 
     const nt = st.notify;
     const ch = st.notifyChoices;

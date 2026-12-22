@@ -76,7 +76,9 @@
   function rowTitle(r, sub) {
     const u = showTokens(r) ? r.usage : null;
     const f = PetView.formatTokens;
-    const tip = u ? `\nTokens: ${f(u.input)} in · ${f(u.output)} out · ${f(u.cacheWrite)} cache written · ${f(u.cacheRead)} cache read` : '';
+    const c = r.context;
+    const full = c ? `\nContext: ${f(c.tokens)} tokens${c.percent === null ? '' : `, ${c.percent}% full`}` : '';
+    const tip = full + (u ? `\nTokens: ${f(u.input)} in · ${f(u.output)} out · ${f(u.cacheWrite)} cache written · ${f(u.cacheRead)} cache read` : '');
     if (r.terminal) return `${r.name}\n${sub}\nClick to bring its terminal window forward${tip}`;
     return r.jumpable ? `${r.name}\n${sub}${tip}` : `This chat is not in Claude Desktop, so it cannot be opened from here${tip}`;
   }
@@ -89,9 +91,10 @@
     else if (r.overdue) when = `waiting ${PetView.formatDuration(now - r.since)}!`;
     else if (r.state === 'working') when = `for ${PetView.formatDuration(now - (r.turnStart || r.since))} · active ${PetView.formatAgo(now - r.lastActive)}`;
     else when = ago(r.since);
+    const ctx = r.context ? ` · ctx ${r.context.percent === null ? PetView.formatTokens(r.context.tokens) : `${r.context.percent}%`}` : '';
     const tokens = showTokens(r) ? ` · ${PetView.formatTokens(r.tokens)} tok` : '';
     return {
-      sub: `${PHRASE[r.state]} ${r.state === 'working' ? '' : '· '}${when}${tokens}${showFolder && r.folder ? ' · ' + r.folder : ''}`,
+      sub: `${PHRASE[r.state]} ${r.state === 'working' ? '' : '· '}${when}${ctx}${tokens}${showFolder && r.folder ? ' · ' + r.folder : ''}`,
       short: shortAge(r.state === 'working' ? r.turnStart || r.since : r.since),
     };
   }
@@ -234,6 +237,14 @@
       actButton('mute', '🔕', r.mutedChat ? 'Unmute this chat' : 'Mute this chat (no sound, no chip)', r.mutedChat)
     );
     li.append(dot, text, hover);
+    if (r.context && r.context.percent !== null) { // how full the context is, as a thin line under the text
+      const bar = document.createElement('div');
+      bar.className = `ctx${r.context.high ? ' high' : ''}`;
+      const fill = document.createElement('i');
+      fill.style.setProperty('--w', `${r.context.percent}%`);
+      bar.append(fill);
+      li.append(bar);
+    }
 
     if (r.state === 'done' || r.state === 'idle' || (r.state === 'question' && r.turnEndAsk)) {
       const x = actButton('x', '×', r.state === 'idle' ? 'Hide from the list until it does something' : 'Dismiss', false);
@@ -444,7 +455,7 @@
     const flat = state.prefs.groupBy === 'none';
     const sig = JSON.stringify([flat, view.items.map((i) => (i.type === 'group'
       ? [i.key, i.label, i.count, i.state, i.late, i.muted, i.collapsed]
-      : [i.id, i.name, i.state, i.jumpable, i.terminal, i.overdue, i.muted, i.remindAt, i.pinned, i.mutedChat, i.folder, i.tokens, i.depth, i.childCount, i.since && (i.overdue ? Math.floor((Date.now() - i.since) / 60000) : ago(i.since))]))]);
+      : [i.id, i.name, i.state, i.jumpable, i.terminal, i.overdue, i.muted, i.remindAt, i.pinned, i.mutedChat, i.folder, i.tokens, i.context && [i.context.percent, i.context.percent === null ? i.context.tokens : 0], i.depth, i.childCount, i.since && (i.overdue ? Math.floor((Date.now() - i.since) / 60000) : ago(i.since))]))]);
     if (sig !== listSig) {
       listSig = sig;
       const keep = focusedKey();

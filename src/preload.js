@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('pet', {
   onSettingsState: (cb) => ipcRenderer.on('settings-state', (_e, s) => cb(s)),
   setLook: (patch) => ipcRenderer.send('set-look', patch),
   setBehaviour: (patch) => ipcRenderer.send('set-behaviour', patch),
+  clearHistory: () => ipcRenderer.send('clear-history'),
   previewSound: (req) => ipcRenderer.send('preview-sound', req),
   setNotify: (patch) => ipcRenderer.send('set-notify', patch),
   snooze: (minutes) => ipcRenderer.send('snooze', minutes),
